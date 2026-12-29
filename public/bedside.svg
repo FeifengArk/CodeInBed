@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="CodeInBed">
+  <defs>
+    <linearGradient id="sky" x1="0" x2=".6" y1="0" y2="1">
+      <stop stop-color="#2a7864"/><stop offset="1" stop-color="#104939"/>
+    </linearGradient>
+    <linearGradient id="cloth" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#fbfff8"/><stop offset="1" stop-color="#d5efdf"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="250" height="250" rx="58" fill="url(#sky)"/>
+  <path d="M123 30a56 56 0 1 0 58 65c-44 16-79-25-58-65Z" fill="#fff4d0"/>
+  <path d="M175 29c3 16 8 21 23 24-15 3-20 8-23 23-3-15-8-20-23-23 15-3 20-8 23-24Z" fill="#ffce72"/>
+  <path d="M54 69q2 13 14 15-12 2-14 14-2-12-14-14 12-2 14-15Zm155 17q1 8 10 10-9 1-10 10-2-9-10-10 8-2 10-10Z" fill="#d7f2d9"/>
+  <path d="M38 146Q22 101 65 118Q128 106 191 118Q234 101 218 146Q227 167 218 188Q234 232 191 215Q128 227 65 215Q22 232 38 188Q29 167 38 146Z" fill="url(#cloth)" stroke="#175443" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M97 149 77 167 97 185M159 149 179 167 159 185M136 143 120 191" stroke="#155b49" stroke-width="12" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

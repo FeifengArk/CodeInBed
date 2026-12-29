@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7f4">
+  <title>连接 CodeInBed</title>
+  <link rel="icon" href="/bedside.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/pair.js"></script>
+<link rel="stylesheet" href="/insets.css">
+</head>
+<body>
+  <main class="pair">
+    <form id="pairForm">
+      <img src="/bedside.svg" alt="" width="52" height="52">
+      <h1>连接 CodeInBed</h1>
+      <p id="guide" role="status">正在获取连接方式…</p>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="go"
+             maxlength="8" minlength="8" pattern="[0-9]{8}" required disabled hidden
+             placeholder="8 位配对码" aria-label="8 位配对码">
+      <button id="submit" type="submit" disabled hidden>连接电脑</button>
+      <p id="note" role="alert" hidden></p>
+      <p id="remember" hidden></p>
+      <p>配对后此浏览器会保存 Cookie，可查看对话并在电脑上发起任务。HTTP 未加密，请仅使用自己的设备和可信网络。Codex 和插件可能将请求发送至外部服务。</p>
+      <p><a href="/disclaimer" target="_blank" rel="noopener noreferrer">阅读免责声明与使用边界</a></p>
+      <noscript><p>请在浏览器中启用 JavaScript 后重新打开此页面。</p></noscript>
+    </form>
+  </main>
+</body>
+</html>

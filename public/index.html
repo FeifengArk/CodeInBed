@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><link rel="icon" href="/bedside.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#ffffff">
+<title>CodeInBed</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/surface.css">
+<script type="module" src="/app.js"></script>
+<script type="module" src="/settings.js"></script>
+<link rel="stylesheet" href="/insets.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
+<symbol id="moon" viewBox="0 0 48 48"><path fill="currentColor" d="M29 4a19 19 0 1 0 15 25A16 16 0 0 1 29 4Z"/><path fill="currentColor" d="M37 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8Z"/></symbol>
+<symbol id="add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/></symbol>
+<symbol id="model" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 20V12L3 7m9 5 9-5"/></symbol>
+<symbol id="effort" viewBox="0 0 24 24"><path d="M4 19v-4m5 4v-8m5 8V7m5 12V3" stroke-width="2.6"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7m-7-7h17"/></symbol>
+<symbol id="switch" viewBox="0 0 24 24"><path d="m8 9 4-4 4 4m-8 6 4 4 4-4"/></symbol>
+<symbol id="write" viewBox="0 0 24 24"><path d="M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-7M18 3a2.1 2.1 0 0 1 3 3L11 16l-4 1 1-4Z"/></symbol>
+<symbol id="phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10.5 18.5h3"/></symbol>
+<symbol id="settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><path d="M10 2h4l.8 2.5 2 .9 2.5-1.1 2.1 3.6-1.8 2.1v3.9l1.8 2.2-2.1 3.6-2.5-1.1-2 .9L14 22h-4l-.8-2.5-2-.9-2.5 1.1-2.1-3.6 1.8-2.2V10L2.6 7.9l2.1-3.6 2.5 1.1 2-.9Z"/></symbol>
+<symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.2"/></symbol>
+<symbol id="allChats" viewBox="0 0 24 24"><path d="M7 18 3 21V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4Zm1-9h8m-8 4h5"/></symbol>
+<symbol id="activeChats" viewBox="0 0 24 24"><path d="M2 12h4l3-8 5 16 3-8h5"/></symbol>
+<symbol id="pinnedChats" viewBox="0 0 24 24"><path d="m14 3 7 7m-6-6-5 4-4 1-1 1 9 9 1-1 1-4 4-5M9.5 14.5 3 21"/></symbol>
+<symbol id="unreadChats" viewBox="0 0 24 24"><path d="M14 5H5a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-6M3 7l9 7 5-4"/><circle cx="20" cy="5" r="2.5"/></symbol>
+<symbol id="trashChats" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13m-9 4v7m4-7v7"/></symbol>
+<symbol id="computer" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+<symbol id="archiveIcon" viewBox="0 0 24 24"><path d="M4 9v10c0 1 .8 2 2 2h12c1 0 2-1 2-2V9M3 4h18v5H3zM9 13h6"/></symbol>
+<symbol id="extensionsIcon" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 14h6v6h-6zM4 14h6v6H4zM17 3v8m-4-4h8"/></symbol>
+</svg>
+<div id="app">
+<button id="backdrop" hidden aria-label="关闭对话列表"></button>
+<aside id="sidebar" aria-label="工作区和对话">
+  <div class="side-top">
+    <div class="brand">
+      <svg class="logo" aria-hidden="true"><use href="#moon"/></svg>
+      <span>CodeInBed</span>
+      <small id="connectionStatus" role="status">连接中…</small>
+      <button id="closeSidebar" class="icon" aria-label="收起侧栏"><svg><use href="#back"/></svg></button>
+    </div>
+    <label class="search"><svg><use href="#search"/></svg><input type="search" id="searchInput" placeholder="搜索对话、工作区或成员" aria-label="搜索对话、工作区或成员" autocomplete="off" enterkeyhint="search"></label>
+  </div>
+  <nav class="side-filters" aria-label="筛选对话">
+    <button type="button" class="active" data-view="all"><svg><use href="#allChats"/></svg>全部<span data-count="all"></span></button>
+    <button type="button" data-view="running"><svg><use href="#activeChats"/></svg>进行中<span data-count="running"></span></button>
+    <button type="button" data-view="pinned"><svg><use href="#pinnedChats"/></svg>已置顶<span data-count="pinned"></span></button>
+    <button type="button" data-view="unread"><svg><use href="#unreadChats"/></svg>未读<span data-count="unread"></span></button>
+    <button type="button" data-view="archive"><svg><use href="#archiveIcon"/></svg>归档<span data-count="archive"></span></button>
+    <button type="button" data-view="trash"><svg><use href="#trashChats"/></svg>回收站<span data-count="trash"></span></button>
+  </nav>
+  <nav id="threadList" aria-label="按工作区查看对话"></nav>
+  <footer class="side-actions">
+    <button type="button" id="settingsBtn"><svg><use href="#settings"/></svg>设置</button>
+    <a id="connectPhone" href="/connect" target="_blank" rel="noopener" hidden><svg><use href="#phone"/></svg>连接手机</a>
+    <button type="button" id="newChat"><svg><use href="#add"/></svg>新建对话</button>
+  </footer>
+</aside>
+<main>
+<header>
+  <button id="menuBtn" class="icon" aria-label="打开对话列表" aria-expanded="false" aria-controls="sidebar"><svg><use href="#menu"/></svg></button>
+  <div class="heading">
+    <h1 id="chatTitle">新对话</h1>
+    <button id="workspaceBtn" type="button" aria-label="选择工作区，新建对话" aria-haspopup="dialog" aria-controls="workspaceDialog" title="选择工作区，新建对话">
+      <svg><use href="#folder"/></svg><span id="workspaceName">选择工作区</span><svg class="switch"><use href="#switch"/></svg><span id="chatPath"></span>
+    </button>
+    <select id="cwdInput" aria-label="工作区" hidden><option>选择工作区</option></select>
+  </div>
+  <span id="chatStatus" role="status">连接中…</span>
+  <button id="chatMore" class="icon" type="button" aria-label="对话操作" title="对话操作" aria-haspopup="dialog" aria-controls="actionDialog" hidden><svg><use href="#more"/></svg></button>
+  <button id="quickNewChat" class="icon" type="button" aria-label="新建对话" title="新建对话"><svg><use href="#write"/></svg></button>
+</header>
+<button type="button" id="projectSync" hidden aria-live="polite"></button>
+<section id="scrollArea" aria-label="对话内容">
+<div id="emptyState">
+<div class="intro">
+<svg class="hero" viewBox="0 0 152 112" aria-hidden="true">
+<ellipse cx="76" cy="99" rx="52" ry="5" fill="#e1ebe5"/>
+<path d="M78 13a34 34 0 1 0 33 43A31 31 0 0 1 78 13Z" fill="#286d5c"/>
+<path d="M32 65Q27 49 45 58Q75 52 106 58Q127 48 121 66Q126 77 121 86Q127 102 107 93Q75 99 45 93Q24 102 31 86Q26 76 32 65Z" fill="#ecf5ed" stroke="#205b4d" stroke-width="2.5"/>
+<path d="M40 65q10 5 17 1M111 84q-7-3-14 0" stroke="#9abfad" fill="none" stroke-width="2.5" stroke-linecap="round"/>
+<path d="m65 72-6 5 6 5m18-10 6 5-6 5m-7-13-5 16" stroke="#226452" stroke-linejoin="round" stroke-linecap="round" stroke-width="3" fill="none"/>
+<path d="M107 10q1 12 12 13-11 1-12 13-1-12-12-13 11-1 12-13Z" fill="#d99f44"/>
+<path d="M30 26q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Zm100 9q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7Z" fill="#8ab5a0"/></svg>
+<h2>今天想做点什么？</h2>
+<p>选好工作区，告诉 Codex 你的想法。</p>
+<div class="suggestions">
+<button data-prompt="先帮我梳理这个项目的目录结构、技术栈和启动方式。"><svg><use href="#folder"/></svg>了解项目</button>
+<button data-prompt="帮我检查当前的代码改动，列出需要注意的问题和建议。"><svg><use href="#search"/></svg>检查改动</button>
+<button data-prompt="帮我规划一个新功能，需求是："><svg><use href="#add"/></svg>规划功能</button>
+</div></div></div>
+<div id="messages"></div>
+</section>
+<div class="dock">
+<div class="run-actions">
+  <div id="liveStatus" hidden><i class="run-glyph" aria-hidden="true"><em></em><em></em><em></em><em></em></i><span id="stepText">正在处理</span><time id="stepTime"></time></div>
+  <button type="button" id="pauseBtn" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.6"/></svg>暂停任务</button>
+  <button type="button" id="resumeBtn" hidden><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></svg>继续任务</button>
+</div>
+<form id="composer">
+<div id="selectedTools" hidden></div>
+<textarea id="promptInput" rows="1" placeholder="给 Codex 发消息…" aria-label="消息内容"></textarea>
+<div class="tools">
+<button type="button" id="toolBtn" title="插件和技能" aria-label="插件和技能" aria-expanded="false"><svg><use href="#extensionsIcon"/></svg><span>插件</span></button>
+<div class="option model"><select id="modelSelect" hidden aria-label="选择模型"><option>默认模型</option></select></div>
+<div class="option effort"><svg><use href="#effort"/></svg><select id="effortSelect" hidden aria-label="推理强度"><option>默认</option></select></div>
+<button type="submit" id="sendBtn" aria-label="发送消息" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+<button type="button" id="stopBtn" aria-label="停止任务" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/></svg>停止</button>
+</div></form>
+<div class="tip" id="keyHint">任务在本机运行<span> · Enter 发送，Shift + Enter 换行</span></div>
+</div></main></div>
+<dialog id="workspaceDialog" aria-labelledby="workspaceTitle" aria-describedby="workspaceHint">
+  <div class="picker-top">
+    <div class="picker-heading"><h2 id="workspaceTitle">选择工作区</h2><button type="button" class="icon" id="closeWorkspace" aria-label="关闭工作区选择"><svg><use href="#close"/></svg></button></div>
+    <p id="workspaceHint">在选中的工作区新建对话</p>
+    <label class="search"><svg><use href="#search"/></svg><input type="search" id="workspaceSearch" placeholder="搜索名称或完整路径" aria-label="搜索工作区" autocomplete="off" enterkeyhint="search"></label>
+  </div>
+  <div id="workspaceList" aria-label="可用工作区"></div>
+</dialog>
+<dialog id="projectBox" class="confirm-action" aria-labelledby="projectBoxTitle">
+  <form id="projectForm">
+    <h3 id="projectBoxTitle">项目名称</h3>
+    <div id="projectDir" dir="ltr"></div>
+    <div id="renameSection">
+      <input id="projectNewName" type="text" maxlength="80" aria-label="项目名称" autocomplete="off" required>
+      <small>同步到 Codex，磁盘上的文件夹名称保持不变。</small>
+    </div>
+    <div id="projectCheck"><span id="checkResult" role="status"></span><button type="button" id="checkAgain">重新核对</button></div>
+    <div id="projectError" role="alert"></div>
+    <div class="confirm-buttons"><button id="cancelProject" type="button">关闭</button><button class="accept" id="saveProject" type="submit">保存名称</button></div>
+  </form>
+</dialog>
+<dialog id="actionDialog" aria-labelledby="actionTitle">
+  <div class="picker-heading">
+    <h2 id="actionTitle">对话操作</h2>
+    <button type="button" class="icon" id="closeActions" aria-label="关闭对话操作"><svg><use href="#close"/></svg></button>
+  </div>
+  <div id="actionList"></div>
+</dialog>
+<div id="toast" role="alert" hidden></div>
+</body></html>

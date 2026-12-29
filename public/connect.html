@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><link rel="icon" href="/bedside.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6f8f3">
+<title>手机配对 · CodeInBed</title>
+<link rel="stylesheet" href="/connect.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/surface.css">
+<script type="module" src="/settings.js"></script>
+<script type="module" src="/connect.js"></script>
+<link rel="stylesheet" href="/insets.css">
+</head>
+<body>
+<div class="shell">
+<header>
+<div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M29 4a19 19 0 1 0 15 25A16 16 0 0 1 29 4Z"/><path d="M37 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8Z"/></svg>CodeInBed</div>
+<div class="connectActions"><button id="settingsBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/></svg>设置</button><button id="stopService" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg>停止服务</button></div>
+</header>
+<main>
+<section class="guide">
+<svg class="art" viewBox="0 0 300 166" aria-hidden="true">
+<defs>
+<linearGradient id="emerald" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#429479"/><stop offset="1" stop-color="#165544"/></linearGradient>
+<linearGradient id="linen" x1="0" x2=".2" y1="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e9f4ed"/></linearGradient>
+</defs>
+<path d="M8 146Q25 122 50 128C41 110 60 98 73 105Q83 84 119 103Q185 73 217 102C242 93 262 108 256 126Q278 122 294 146Z" fill="#ddece0"/>
+<ellipse cx="148" cy="150" rx="118" ry="6" fill="#cfe2d4"/>
+<path d="M146 10a56 56 0 1 0 53 71A52 52 0 0 1 146 10Z" fill="url(#emerald)"/>
+<path d="M123 29q-18 11-20 32" fill="none" stroke="#76b397" stroke-width="3" stroke-linecap="round"/>
+<path d="M186 6q1 17 16 18-15 1-16 18-1-17-16-18 15-1 16-18Z" fill="#e5aa4d"/>
+<path d="M66 32q1 12 12 13-11 1-12 13-1-12-12-13 11-1 12-13Zm165 14q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10Z" fill="#79ac91"/>
+<g fill="#dcb371"><circle cx="215" cy="29" r="2"/><circle cx="35" cy="86" r="3"/><circle cx="85" cy="19" r="2.5"/></g>
+<g transform="rotate(-4 147 115)" stroke-linejoin="round" stroke-linecap="round">
+<path d="M76 98Q65 70 93 84Q145 76 198 84Q228 70 217 98Q224 114 217 130Q227 155 198 143Q141 151 93 143Q65 155 76 130Q69 112 76 98Z" stroke="#265e4d" stroke-width="3.5" fill="url(#linen)"/>
+<path d="M85 94q14 7 28 2m94 35q-12-4-24 1m-88-3q-9 0-13 5m111-37q9 1 14-4" stroke="#aacdb7" stroke-width="3" fill="none"/>
+<path d="m130 107-10 8 10 8m32-16 10 8-10 8m-12-21-8 26" stroke="#2d735e" stroke-width="4.5" fill="none"/>
+</g></svg>
+<h1>躺下，也能写代码。</h1>
+<p class="lead" id="intro">用手机连接这台电脑，随时和 Codex 对话。</p>
+<ol id="pairSteps" hidden>
+<li>让手机和电脑连接同一个局域网。</li>
+<li id="scanHelp">用手机扫描二维码，即可自动配对。</li>
+<li id="pairHelp">手动访问网址时，再输入 8 位配对码。</li>
+</ol>
+<p id="cliWarning" hidden role="status"></p>
+<a id="enterChat" href="/">进入对话<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+</section>
+<section id="pairPanel" aria-labelledby="pairTitle">
+<div class="panelTop"><h2 id="pairTitle">手机配对</h2><span id="deviceStatus" role="status">正在连接</span></div>
+<div class="qrFrame" hidden><img id="qr" alt="手机访问二维码"></div>
+<div id="address" dir="ltr">正在获取局域网网址…</div>
+<div id="lanHelp" hidden>
+<p>如需连接手机，请先让手机和电脑连入同一个可信的家庭网络。</p>
+<ol>
+<li><span>右键桌面图标，选择「打开文件所在的位置」。在此目录打开终端，运行 <code id="lanCommand">node manage.mjs lan</code>。</span></li>
+<li><span>确认家庭网卡，点右上角「停止服务」。复制终端列出的对应网卡命令并运行。</span></li>
+<li><span>双击桌面上的 CodeInBed，再用手机扫码。</span></li>
+</ol>
+</div>
+<div class="codeBox" hidden>
+<div class="codeHead"><span>配对码</span><span id="remaining"></span></div>
+<output id="pin" dir="ltr" aria-label="配对码">––––––––</output>
+</div>
+<button type="button" id="refreshPin" hidden disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M4.5 9a8 8 0 0 1 14-3l1.5 4M4 14l1.5 4a8 8 0 0 0 14-3"/></svg>刷新配对码</button>
+<p id="netWarning" hidden></p><p id="notice" role="status"></p>
+</section>
+</main>
+<footer><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Zm-3 9 2 2 4-4"/></svg>
+<details><summary>手机配对后可查看对话并发起任务。HTTP 连接未加密，请仅在可信局域网使用。查看数据说明</summary>
+<p>请只连接你有权操作的设备和项目。电脑保存设置、设备凭据摘要、任务状态和日志，浏览器保存配对 Cookie 和显示偏好。可在电脑设置中解除配对。</p>
+<p>CodeInBed 不向项目维护者发送对话。Codex 与插件按各自配置处理请求，消息、代码和输出可能发送至外部服务，包括境外服务。请先确认授权和服务可用地区，避免提交他人隐私、密钥或保密资料。</p>
+</details><a href="/disclaimer" target="_blank" rel="noopener noreferrer">免责声明</a></footer>
+</div>
+</body>
+</html>

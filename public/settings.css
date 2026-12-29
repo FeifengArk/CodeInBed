@@ -1,0 +1,46 @@
+#bedsideSettings,#bsApproval{font:0.875rem/1.55 "Segoe UI","Microsoft YaHei",sans-serif;color:#22362f;background:#fff;border:1px solid #e1e9e5;border-radius:22px;box-shadow:0 20px 80px #102e2230;box-sizing:border-box}
+#bedsideSettings{width:min(512px,calc(100vw - 30px));max-width:none;padding:0;max-height:90dvh;overflow:hidden;margin:auto}
+#bedsideSettings::backdrop{background:#102b234d;backdrop-filter:blur(3px)}
+#bedsideSettings [hidden],#bsApproval[hidden]{display:none!important}
+#bsForm{display:flex;flex-direction:column;max-height:min(90dvh,830px);min-height:0}
+#bedsideSettings :is(button,input,select),#bsApproval button{font:inherit;cursor:pointer;box-sizing:border-box}
+#bedsideSettings .bsTop,#bedsideSettings .bsBottom,#bedsideSettings .bsRow,#bsLocation{display:flex;align-items:center;justify-content:space-between;gap:14px}
+#bedsideSettings .bsTop{border-bottom:1px solid #edf1ee;padding:15px 22px}
+#bedsideSettings h2{margin:0;color:#18382d;font-size:1.1875rem;letter-spacing:0}
+#bedsideSettings #bsClose{font-size:1.5625rem;width:32px;height:32px;line-height:1;display:grid;place-items:center;background:#f3f6f4;color:#55655f;border-radius:50%;border:0}
+#bedsideSettings .bsBody{overflow-y:auto;overscroll-behavior:contain;padding:16px 22px 18px;min-height:0}
+#bsLocation{padding:12px 14px;background:#eef6f1;color:#20624f;border-radius:12px;font-size:0.8125rem;flex-wrap:wrap;gap:5px}
+#bsLocation b{font-family:Consolas,monospace;user-select:all}
+#bedsideSettings h3{font-size:0.75rem;font-weight:600;color:#557568;margin:20px 0 3px}
+#bedsideSettings .bsRow{min-height:48px;border-bottom:1px solid #eff2f0;padding:10px 0;line-height:1.5}
+#bedsideSettings .bsRow small,#bedsideSettings .bsTip,#bsApproval small{display:block;color:#738178;font-size:0.75rem;line-height:1.6;margin-top:3px}
+#bedsideSettings .bsTip{margin-top:14px}
+#bedsideSettings input[type=checkbox]{appearance:none;flex:none;width:40px;height:24px;border:none;display:block;background:#cbd5cf;transition:background .15s;border-radius:20px;padding:3px;margin:0}
+#bedsideSettings input[type=checkbox]:before{content:'';display:block;width:18px;height:18px;border-radius:50%;background:white;box-shadow:0 1px 4px #112a2330;transition:transform .15s}
+#bedsideSettings input:checked{background:#246c56}
+#bedsideSettings input:checked:before{transform:translateX(16px)}
+#bedsideSettings input[type=number],#bedsideSettings select{appearance:auto;max-width:65%;border-radius:9px;padding:7px 9px;background:#f4f7f5;font-size:0.8125rem;color:#29483c;border:1px solid #e1e8e3}
+#bedsideSettings input[type=number]{width:98px;font-size:1rem;cursor:text}
+#bedsideSettings .bsRow a,#bedsideSettings #bsForget{text-decoration:none;color:#1e6750;background:none;padding:0;border:0;font-size:0.8125rem}
+#bedsideSettings #bsForget{color:#a74637}
+#bedsideSettings .bsBottom{padding:14px 22px;border-top:1px solid #e5eae6}
+#bsNote{font-size:0.75rem;color:#845332;overflow-wrap:anywhere}
+#bedsideSettings #bsSave,#bsApproval button{border-radius:11px;background:#215f4d;color:white;border:0;padding:10px 20px;flex:none}
+#bsApproval{position:fixed;z-index:5100;inset:16px 16px auto auto;width:min(360px,calc(100vw - 32px));padding:20px;height:auto;display:block;visibility:visible;transform:none}
+#bsApproval p{margin:7px 0;font-size:0.875rem}
+#bsApproval div{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
+#bsApproval button:first-child{color:#54675e;background:#f0f4f1}
+@media(max-width:550px){#bedsideSettings{width:100%;max-height:94dvh;border-radius:24px 24px 0 0;margin:auto 0 0}#bsForm{max-height:94dvh}#bedsideSettings .bsBottom{padding-bottom:max(18px,env(safe-area-inset-bottom))}#bedsideSettings select{font-size:0.875rem}}
+
+#bsCli{padding:16px 0 13px;border-bottom:1px solid #e6eee9}
+#bsCli .cli-title,#bsCli .cli-input{display:flex;align-items:center;gap:10px;justify-content:space-between}
+#bsCli .cli-title{font-weight:550}
+#bedsideSettings #bsCli button{border:0;flex:none;background:transparent;color:#246b52;padding:6px 0;font-size:.8rem}
+#bedsideSettings #bsCli #bsCheck{background:#eaf3ed;padding:10px;border-radius:9px}
+#bedsideSettings #bsCodexPath{min-width:0;flex:1;cursor:text;font-size:.82rem;background:#f6f8f6;color:#1d4032;border:1px solid #dae4dc;padding:9px;border-radius:9px;line-height:1.5}
+#bedsideSettings #bsCodexPath:focus{outline:2px solid #87ad99}
+#bsCli .bsTip{margin:5px 0}
+#bsCliStatus,#bsCliFile{font-size:.775rem;line-height:1.55;color:#276548;overflow-wrap:anywhere}
+#bsCliStatus.problem,#cliWarning{color:#a64a32}
+#bsCliFile{font: .75rem/1.48 Consolas,monospace;color:#52675e;user-select:all}
+#cliWarning{font-size:14px;margin-top:12px}

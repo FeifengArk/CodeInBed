@@ -1,0 +1,271 @@
+import path from 'node:path';
+import {stat} from 'node:fs/promises';
+import {setTimeout as wait} from 'node:timers/promises';
+import {root,fail,load,save} from './network.mjs';
+
+const dirKey=v=>path.win32.normalize(v).replace(/[\\/]+$/,'').toLowerCase();
+const meta=new Map(Object.entries(await load('tasks.json',{})));
+function mark(id,patch){
+  const flags={...meta.get(id),...patch};
+  meta.set(id,flags);
+  return save('tasks.json',Object.fromEntries(meta));
+}
+function decorate(t){
+  const flags=meta.get(t.id)||{};
+  const paused=!!flags.paused&&(!t.turnId||!flags.pausedTurn||t.turnId===flags.pausedTurn)&&t.status!=='running';
+  return {...t,pinned:!!(t.desktopPinned||flags.pinned),unread:!!flags.unread,autoUnread:!!flags.autoUnread,paused,
+    pinnedAt:t.desktopPinned?t.pinnedAt||0:flags.pinnedAt||0,trashed:!!flags.trashed};
+}
+export class Tasks {
+  known=new Map();
+  archived=new Map();
+  busy=new Set();
+  trashDrafts=new Map();
+  projects=[root];
+  projectDetails=[];
+  threads=[];
+  models=[];
+  last=0;
+  revision=0;
+  constructor(bridge,broadcast){
+    this.bridge=bridge;
+    this.broadcast=broadcast;
+    bridge.on('event',ev=>{
+      if(!ev.id||!this.known.has(ev.id))return;
+      if(ev.type==='done'||ev.type==='status'||ev.type==='error')this.invalidate();
+      if(ev.type==='done'&&ev.status!=='interrupted'){
+        mark(ev.id,{paused:false,unread:true,autoUnread:true,completedTurn:ev.turnId}).catch(()=>{});
+      }
+      const flags=meta.get(ev.id);
+      broadcast({...ev,paused:!!flags?.paused&&ev.status==='interrupted',
+        ...(ev.type==='done'?{unread:!!flags?.unread,autoUnread:!!flags?.autoUnread}:{})});
+    });
+  }
+  invalidate(){this.last=0;this.revision++;}
+  async refresh(){
+    if(this.refreshing)return this.refreshing;
+    if(Date.now()-this.last<1000)return;
+    const rev=this.revision;
+    this.refreshing=(async()=>{
+      const [list,details]=await Promise.all([this.bridge.list(),this.bridge.projects().catch(()=>[])]);
+      const paths=new Map();
+      for(const dir of [...details.flatMap(p=>p.roots),root,...list.map(t=>t.cwd)]){
+        if(typeof dir==='string'&&/^[a-z]:[\\/].+/i.test(dir)&&!paths.has(dirKey(dir)))paths.set(dirKey(dir),dir);
+      }
+      const dirs=(await Promise.all([...paths.values()].map(async dir=>{
+        try{return (await stat(dir)).isDirectory()?dir:null;}catch{return null;}
+      }))).filter(Boolean);
+      this.projects=dirs;
+      this.projectDetails=details.map(p=>({...p,roots:p.roots.filter(r=>dirs.some(d=>dirKey(d)===dirKey(r)))})).filter(p=>p.roots.length);
+      if(rev===this.revision){
+        for(const t of list){
+          if(!this.archived.has(t.id))this.observe(t);
+        }
+        this.threads=list.filter(t=>!this.trashDrafts.has(t.id)&&!this.archived.has(t.id));
+        this.last=Date.now();
+      }
+    })().finally(()=>{this.refreshing=null;});
+    return this.refreshing;
+  }
+  async list(bootstrap=false){
+    const rev=this.revision;
+    await Promise.all([this.refresh(),bootstrap?this.bridge.models().then(m=>{this.models=m;}):null]);
+    if(this.revision!==rev)await this.refresh();
+    return {threads:this.threads.map(decorate),projects:this.projects,projectDetails:this.projectDetails,cwd:root,...(bootstrap?{models:this.models}:{})};
+  }
+  async trash(){
+    const items=await this.bridge.list({archived:true});
+    this.archived=new Map([...this.trashDrafts,...items.map(t=>[t.id,t])]);
+    const all=[...this.archived.values()].map(t=>decorate({...t,archived:true}));
+    return {threads:all.filter(t=>t.trashed),archive:all.filter(t=>!t.trashed)};
+  }
+  projectChecks=new Map();
+  projectFor(b){
+    const cwd=typeof b.cwd==='string'&&this.projects.find(p=>dirKey(p)===dirKey(b.cwd));
+    if(!cwd)throw fail(400,'请从当前工作区列表选择项目。');
+    const project=this.projectDetails.find(p=>p.id===b.projectId&&p.roots.some(r=>dirKey(r)===dirKey(cwd)));
+    if(b.projectId&&!project)throw fail(409,'工作区已改变，请刷新后重新选择。');
+    return {cwd,project};
+  }
+  async renameProject(b){
+    const {cwd,project}=this.projectFor(b);
+    if(!project)throw fail(400,'请在 Codex 工作区内选择要改名的项目。');
+    const name=typeof b.name==='string'?b.name.trim():'';
+    if(!name||name.length>80||/[\x00-\x1f\x7f]/.test(name))throw fail(400,'请填写 1 至 80 个字符的项目名。');
+    if(project.name!==b.previousName)throw fail(409,'项目名已变化，请刷新后重试。');
+    const key='project:'+project.id;
+    if(this.busy.has(key))throw fail(409,'该项目正在改名，请稍候。');
+    this.busy.add(key);
+    try{
+      const saved=await this.bridge.renameProject(project.id,cwd,project.name,name);
+      for(const item of this.projectDetails)if(item.id===project.id)item.name=saved;
+      this.invalidate();
+      const event={type:'project',projectId:project.id,name:saved};
+      this.broadcast(event);
+      return {ok:true,...event};
+    }finally{this.busy.delete(key);}
+  }
+  async checkProject(b){
+    const {cwd,project}=this.projectFor(b);
+    const key=project?.id||dirKey(cwd);
+    if(this.projectChecks.has(key))return this.projectChecks.get(key);
+    const job=(async()=>{
+      if(this.refreshing)await this.refreshing;
+      await this.bridge.projects(true);
+      this.invalidate();
+      await this.refresh();
+      const current=this.projectFor(b);
+      const roots=new Set((current.project?.roots||[cwd]).map(dirKey));
+      const within=t=>(project&&t.projectId===project.id)||(t.cwd&&roots.has(dirKey(t.cwd)));
+      const rows=this.threads.filter(t=>!t.draft&&within(t));
+      const failed=await this.bridge.checkProgress(rows);
+      let running=0;
+      for(const t of this.threads.filter(within)){
+        if(!t.draft){
+          const next={...t,...this.bridge.state(t.id,t)};
+          this.observe(next);
+          Object.assign(t,next);
+        }
+        if(t.status==='running')running++;
+      }
+      return {total:rows.length,failed,running,checkedAt:Date.now(),projectId:project?.id,name:current.project?.name};
+    })().finally(()=>this.projectChecks.delete(key));
+    this.projectChecks.set(key,job);
+    return job;
+  }
+  async tools(dir){
+    const cwd=this.projects.find(p=>dirKey(p)===dirKey(dir||''));
+    if(!cwd)throw fail(400,'该目录不在现有工作区列表中。');
+    const catalog=await this.bridge.catalog(cwd);
+    return {tools:[...catalog.values()].map(t=>t.entry)};
+  }
+  selection(b){
+    if(b.model&&!this.models.some(m=>m.id===b.model))throw fail(400,'请选择列表里的可用模型。');
+    const selected=this.models.find(m=>b.model?m.id===b.model:m.default);
+    const efforts=selected?.efforts?.length?selected.efforts:['none','minimal','low','medium','high','xhigh','max','ultra'];
+    if(b.effort&&!efforts.includes(b.effort))throw fail(400,'不支持的推理强度。');
+    return [b.model||undefined,b.effort||undefined];
+  }
+  remember(doc){
+    this.known.set(doc.id,doc);this.archived.delete(doc.id);
+    this.threads=[doc,...this.threads.filter(t=>t.id!==doc.id)];
+    this.invalidate();
+    return decorate(doc);
+  }
+  async create(b){
+    const cwd=typeof b.cwd==='string'&&this.projects.find(v=>dirKey(v)===dirKey(b.cwd));
+    if(!cwd||!(await stat(cwd).catch(()=>null))?.isDirectory())throw fail(400,'该工作区已不可用，请刷新列表。');
+    const [model]=this.selection(b);
+    if(b.projectId&&!this.projectDetails.some(p=>p.id===b.projectId&&p.roots.some(r=>dirKey(r)===dirKey(cwd))))
+      throw fail(409,'工作区列表已变化，请刷新后重新选择。');
+    return this.remember(await this.bridge.create(cwd,model,b.projectId));
+  }
+  observe(doc){
+    const before=this.known.get(doc.id),flags=meta.get(doc.id);
+    if(before?.external&&before.status==='running'&&['idle','error'].includes(doc.status)&&doc.turnId&&doc.turnId===before.turnId&&flags?.completedTurn!==doc.turnId){
+      mark(doc.id,{unread:true,autoUnread:!(flags?.unread&&!flags?.autoUnread),completedTurn:doc.turnId}).catch(()=>{});
+    }
+    this.known.set(doc.id,doc);
+  }
+  async read(id){
+    if(this.archived.has(id))throw fail(409,'请先从归档或回收站恢复此会话。');
+    if(!this.known.has(id))throw fail(404,'请刷新会话列表。');
+    const doc=await this.bridge.read(id);
+    this.observe(doc);
+    return decorate(doc);
+  }
+  async action(id,action,b){
+    if(action==='restore'){
+      if(!this.archived.has(id))await this.trash();
+      if(!this.archived.has(id))throw fail(404,'归档和回收站里没有这项任务。');
+    }else if(!this.known.has(id)||this.archived.has(id))throw fail(404,'当前列表里没有此任务，请刷新。');
+    if(action==='pin'||action==='unread'){
+      if(typeof b.value!=='boolean')throw fail(400,'状态参数有误。');
+      if(action==='unread'&&b.auto&&(!meta.get(id)?.autoUnread||meta.get(id)?.completedTurn!==b.turnId))return {ok:true,...decorate(this.known.get(id))};
+      if(action==='pin'){
+        if(this.busy.has(id))throw fail(409,'上一个操作尚未完成，请稍候。');
+        this.busy.add(id);
+        try{
+          const synced=await this.bridge.setPinned(id,b.value);
+          const desktopPinned=synced&&b.value,now=Date.now();
+          const patch={desktopPinned,pinnedAt:desktopPinned?now:0,pinOrder:desktopPinned?-1:null};
+          Object.assign(this.known.get(id),patch);
+          const row=this.threads.find(t=>t.id===id);
+          if(row)Object.assign(row,patch);
+          // Only store web-only pins locally. An explicit desktop unpin must
+          // not be overridden by an old copy on the next list refresh.
+          await mark(id,{pinned:!synced&&b.value,pinnedAt:!synced&&b.value?now:0});
+        }finally{this.busy.delete(id);this.invalidate();}
+      }else await mark(id,{unread:b.value,autoUnread:false});
+      const result=decorate(this.known.get(id));
+      const {pinned,pinnedAt,desktopPinned,pinOrder,unread,autoUnread}=result;
+      this.broadcast({type:'flags',id,pinned,pinnedAt,desktopPinned,pinOrder,unread,autoUnread});
+      return {ok:true,...result};
+    }
+    if(this.busy.has(id))throw fail(409,'上一个操作尚未完成，请稍候。');
+    this.busy.add(id);
+    try{
+      if(action==='fork')return this.remember(await this.bridge.fork(id));
+      if(action==='archive'||action==='trash'){
+        const t=this.known.get(id);
+        if(b.stopFirst===true){
+          const turn=this.bridge.active.get(id);
+          if(!turn||b.turnId!==turn)throw fail(409,'任务状态已变化，请重新选择要删除的任务。');
+          await this.bridge.stop(id);
+          for(let i=0;i<50&&this.bridge.active.get(id)===turn;i++)await wait(100);
+          if(this.bridge.active.has(id))throw fail(409,'任务还没有停止，已保留对话。');
+          await mark(id,{paused:false});
+        }
+        if(this.bridge.drafts.has(id))this.trashDrafts.set(id,t);
+        else await this.bridge.archive(id);
+        await mark(id,{trashed:action==='trash'});
+        this.archived.set(id,t);this.known.delete(id);
+        this.threads=this.threads.filter(t=>t.id!==id);
+        this.broadcast({type:'library',id});
+        return {ok:true,archived:true};
+      }
+      if(action==='restore'){
+        const doc=this.trashDrafts.get(id)||await this.bridge.unarchive(id);
+        this.trashDrafts.delete(id);
+        await mark(id,{trashed:false});
+        this.broadcast({type:'library',id});
+        return {ok:true,...this.remember(doc)};
+      }
+      if(action==='pause'||action==='stop'){
+        const turn=this.bridge.active.get(id);
+        if(!turn)throw fail(409,'这轮任务已结束，或由桌面端运行。');
+        if(b.turnId&&b.turnId!==turn)throw fail(409,'这轮任务已经变化，请刷新。');
+        await mark(id,{paused:action==='pause',pausedTurn:turn});
+        try{await this.bridge.stop(id);}
+        catch(e){await mark(id,{paused:false});throw e;}
+        for(let i=0;i<20&&this.bridge.active.get(id)===turn;i++)await wait(75);
+        const live=this.bridge.state(id);
+        return {ok:true,...live,paused:!!meta.get(id)?.paused&&live.status==='interrupted'};
+      }
+      if(!['send','resume'].includes(action))throw fail(404,'不支持此操作。');
+      if(action==='resume'){
+        const doc=await this.read(id);
+        if(!doc.paused&&doc.status!=='interrupted')throw fail(409,'任务不处于暂停状态。');
+        b.text='请从上次中断处继续完成原任务。先核对已有进度，避免重复执行已完成的操作。';
+      }
+      if(typeof b.text!=='string'||!b.text.trim()||b.text.length>60000)throw fail(400,'消息应为 1 至 60000 个字符。');
+      const [model,effort]=this.selection(b);
+      const ids=b.tools??[];
+      if(!Array.isArray(ids)||ids.length>5||ids.some(i=>typeof i!=='string'||i.length!==24))throw fail(400,'请选择最多 5 个可用插件或技能。');
+      const inputs=[];
+      if(ids.length){
+        const cwd=this.known.get(id).cwd;
+        if(!this.projects.some(p=>dirKey(p)===dirKey(cwd)))throw fail(409,'请先确认工作目录仍然存在。');
+        const catalog=await this.bridge.catalog(cwd,true);
+        for(const key of new Set(ids)){
+          const tool=catalog.get(key);
+          if(!tool)throw fail(409,'所选插件已停用或工作目录已更改，请重新选择。');
+          inputs.push(tool.input);
+        }
+      }
+      const state=await this.bridge.send(id,b.text.trim(),model,effort,inputs);
+      if(!state.turnId||meta.get(id)?.completedTurn!==state.turnId)await mark(id,{paused:false,unread:false,autoUnread:false});
+      return {ok:true,...state,paused:false};
+    }finally{this.busy.delete(id);this.invalidate();}
+  }
+}
