@@ -60,6 +60,7 @@ if (Test-Path -LiteralPath (Join-Path $root '.git')) {
     if ($LASTEXITCODE -ne 0) { throw 'Unstaged changes found. Review the diff and stage the intended release files first.' }
 }
 $version = (Get-Content -LiteralPath $sources['package.json'] -Raw -Encoding UTF8 | ConvertFrom-Json).version
+$releaseTag = 'v' + ($version -replace '^(\d+\.\d+)\.0$', '$1')
 if ($version -notmatch '^\d+\.\d+\.\d+(-[a-z0-9.-]+)?$') { throw 'Invalid release version.' }
 Write-Host "Checked $($files.Count) release files for CodeInBed $version."
 if ($CheckOnly) { return }
@@ -68,7 +69,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 $directory = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))
 if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output directory cannot be a link.' }
-$filename = "CodeInBed-$version-source.zip"
+$filename = "CodeInBed-$releaseTag-source.zip"
 $target = Join-Path $directory.FullName $filename
 $temporary = Join-Path $directory.FullName ([IO.Path]::GetRandomFileName())
 try {

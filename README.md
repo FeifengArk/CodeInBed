@@ -1,4 +1,4 @@
-# CodeInBed
+# CodeInBed v1.0
 
 Use Codex on your Windows PC from your phone’s browser over a trusted LAN. An independent companion for Cockpit Tools users. No mobile app required.
 
@@ -18,9 +18,9 @@ CodeInBed 可供 Cockpit Tools 用户搭配使用，独立运行，无需安装 
 
 | 拿到的文件 | 首次使用 |
 | --- | --- |
-| `CodeInBed-版本号-setup.exe` | 双击后自动解压并在默认浏览器打开网页。要选择目录，按住 Shift 双击。 |
-| `CodeInBed-版本号-windows.zip` | 全部解压到可写目录，再双击里面的 `CodeInBed.exe`。 |
-| `CodeInBed-版本号-source.zip` 或源码仓库 | 安装 [Node.js](https://nodejs.org/en/download) 22 或更高版本，在项目目录运行 `npm.cmd ci --ignore-scripts`，再双击「启动CodeInBed.cmd」。 |
+| `CodeInBed-v1.0-setup.exe` | 双击后自动解压并在默认浏览器打开网页。要选择目录，按住 Shift 双击。 |
+| `CodeInBed-v1.0-windows.zip` | 全部解压到可写目录，再双击里面的 `CodeInBed.exe`。 |
+| `CodeInBed-v1.0-source.zip` 或源码仓库 | 安装 [Node.js](https://nodejs.org/en/download) 22 或更高版本的最新安全更新，在项目目录运行 `npm.cmd ci --ignore-scripts`，再双击「启动CodeInBed.cmd」。 |
 
 发布的 CodeInBed EXE 未签名，请仅从可信渠道下载并核对 SHA-256。要恢复桌面图标，双击项目里的「创建桌面快捷方式.cmd」。详见[安装和桌面图标](使用说明.md#安装和桌面图标)。
 

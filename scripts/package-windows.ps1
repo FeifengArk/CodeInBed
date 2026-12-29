@@ -11,7 +11,7 @@ $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Encoding 
 $files = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'source-files.json') -Encoding UTF8 -Raw | ConvertFrom-Json
 $dest = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)).FullName
 if ((Get-Item -LiteralPath $dest).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output directory cannot be a link.' }
-$base = "CodeInBed-$version"
+$base = "CodeInBed-$releaseTag"
 $zipName = "$base-windows.zip"
 $exeName = "$base-setup.exe"
 foreach ($file in @($zipName,$exeName)) {
@@ -57,6 +57,7 @@ using System.Reflection;
 [assembly: AssemblyDescription("CodeInBed Windows launcher")]
 [assembly: AssemblyVersion("$version.0")]
 [assembly: AssemblyFileVersion("$version.0")]
+[assembly: AssemblyInformationalVersion("$releaseTag")]
 "@
     [IO.File]::WriteAllText($metadata, $metadataText)
     # Install only lockfile dependencies into a new, empty directory. Never

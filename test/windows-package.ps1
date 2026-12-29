@@ -6,7 +6,7 @@ Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft
 Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -Force
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Encoding UTF8 -Raw | ConvertFrom-Json).version
-$base = Join-Path (Resolve-Path -LiteralPath $Directory).Path "CodeInBed-$version"
+$base = Join-Path (Resolve-Path -LiteralPath $Directory).Path "CodeInBed-$releaseTag"
 Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
 foreach ($suffix in @('setup.exe','windows.zip','source.zip')) {
     $file = "$base-$suffix"
@@ -51,7 +51,7 @@ try {
         if (!(Get-ChildItem -LiteralPath (Join-Path $app $dep) -File -Filter 'license*')) { throw "Missing license for $dep" }
     }
     $foreign = Join-Path $stage 'existing'
-    $owned = [IO.Directory]::CreateDirectory((Join-Path $foreign "CodeInBed-$version"))
+    $owned = [IO.Directory]::CreateDirectory((Join-Path $foreign "CodeInBed-$releaseTag"))
     $keep = Join-Path $owned.FullName 'saved.txt'
     [IO.File]::WriteAllText($keep,'keep')
     $refused = $false

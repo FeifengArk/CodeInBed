@@ -9,7 +9,8 @@ using System.Security.Cryptography;
 namespace CodeInBed {
     public static class Installer {
         static readonly Assembly Package = typeof(Installer).Assembly;
-        static readonly string FolderName = "CodeInBed-" + Package.GetName().Version.ToString(3);
+        static readonly Version Release = Package.GetName().Version;
+        static readonly string FolderName = "CodeInBed-v" + Release.ToString(Release.Build == 0 ? 2 : 3);
 
         static void Verify(string root) {
             using (var manifest = new StreamReader(Package.GetManifestResourceStream("CodeInBed.Files")))

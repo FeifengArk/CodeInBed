@@ -89,7 +89,7 @@ export class Bridge extends EventEmitter {
         if (waiting) msg.error ? waiting.reject(new Error(clean(msg.error.message))) : waiting.resolve(msg.result);
       }
     });
-    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.3.1'},capabilities:{experimentalApi:true,requestAttestation:false}})
+    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.0.0'},capabilities:{experimentalApi:true,requestAttestation:false}})
       .then(() => this.write({method:'initialized'})).catch(e => { if(this.child === p) this.close(); throw e; });
     return this.ready;
   }
