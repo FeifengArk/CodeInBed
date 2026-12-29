@@ -6,6 +6,7 @@ Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft
 Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -Force
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Encoding UTF8 -Raw | ConvertFrom-Json).version
+$releaseTag = 'v' + ($version -replace '^(\d+\.\d+)\.0$', '$1')
 $base = Join-Path (Resolve-Path -LiteralPath $Directory).Path "CodeInBed-$releaseTag"
 Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
 foreach ($suffix in @('setup.exe','windows.zip','source.zip')) {

@@ -8,6 +8,7 @@ Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'package-source.ps1') -CheckOnly
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Encoding UTF8 -Raw | ConvertFrom-Json).version
+$releaseTag = 'v' + ($version -replace '^(\d+\.\d+)\.0$', '$1')
 $files = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'source-files.json') -Encoding UTF8 -Raw | ConvertFrom-Json
 $dest = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)).FullName
 if ((Get-Item -LiteralPath $dest).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output directory cannot be a link.' }
