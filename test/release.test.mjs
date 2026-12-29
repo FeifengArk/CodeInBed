@@ -84,19 +84,20 @@ test('Windows 快捷方式保留同名项，首次创建、重复启动和手动
     "Add-Type -Path (Resolve-Path 'scripts\\DesktopShortcut.cs').Path -ReferencedAssemblies 'System.dll','System.Core.dll','Microsoft.CSharp.dll'",
     "$desk=$env:TEST_DESKTOP; $app=$env:TEST_FOLDER",
     "if (!(Test-Path -LiteralPath $desk -PathType Container)) { throw 'missing fixture' }",
-    "$shell=New-Object -ComObject WScript.Shell",
-    "$other=Join-Path $desk 'CodeInBed.lnk'; $existing=$shell.CreateShortcut($other)",
-    "$existing.TargetPath=Join-Path $env:SystemRoot 'notepad.exe'; $existing.Save()",
+    "$another=[IO.Directory]::CreateDirectory((Join-Path $app 'another')).FullName",
+    "Copy-Item -LiteralPath (Join-Path $app '启动CodeInBed.cmd'),(Join-Path $app 'bedside.ico') -Destination $another",
+    "$other=[CodeInBed.DesktopShortcut]::Ensure($another,$desk,$false)",
+    "$expected=Join-Path $another '启动CodeInBed.cmd'",
     "$saved=[CodeInBed.DesktopShortcut]::Ensure($app,$desk,$true)",
     "if ($saved -ne (Join-Path $desk 'CodeInBed (2).lnk')) { throw 'name collision' }",
-    "$link=$shell.CreateShortcut($saved)",
+    "$link=[CodeInBed.DesktopShortcut]::Inspect($saved)",
     "if ($link.TargetPath -ne (Join-Path $app '启动CodeInBed.cmd') -or $link.WorkingDirectory -ne $app) { throw 'target' }",
     "if (($link.IconLocation -replace ',\\s*0$','') -ne (Join-Path $app 'bedside.ico')) { throw 'icon' }",
     "if ([CodeInBed.DesktopShortcut]::Ensure($app,$desk,$true)) { throw 'duplicate' }",
     "Rename-Item -LiteralPath $saved -NewName 'removed.old'",
     "if ([CodeInBed.DesktopShortcut]::Ensure($app,$desk,$true) -or (Test-Path -LiteralPath $saved)) { throw 'unexpected recreation' }",
     "if ([CodeInBed.DesktopShortcut]::Ensure($app,$desk,$false) -ne $saved -or !(Test-Path -LiteralPath $saved)) { throw 'repair' }",
-    "if ($shell.CreateShortcut($other).TargetPath -ne $existing.TargetPath) { throw 'unrelated link changed' }"
+    "if ([CodeInBed.DesktopShortcut]::Inspect($other).TargetPath -ne $expected) { throw 'unrelated link changed' }"
   ].join('\n');
   await run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',check],{
     cwd:root,windowsHide:true,env:{...process.env,TEST_DESKTOP:desktop,TEST_FOLDER:folder}

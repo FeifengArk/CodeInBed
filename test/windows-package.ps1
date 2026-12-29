@@ -71,8 +71,8 @@ try {
     if ($second.pid -ne $state.pid) { throw 'Duplicate server' }
     $links = @(Get-ChildItem -LiteralPath $desk -Filter '*.lnk')
     if ($links.Count -ne 1) { throw 'Shortcut not unique' }
-    $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($links[0].FullName)
+    $shortcut = $assembly.GetType('CodeInBed.DesktopShortcut')
+    $link = $shortcut::Inspect($links[0].FullName)
     if ($link.TargetPath -ne (Join-Path $app 'CodeInBed.exe') -or $link.WorkingDirectory -ne $app -or ($link.IconLocation -replace ',\s*0$','') -ne (Join-Path $app 'bedside.ico')) { throw 'Shortcut path or icon incorrect' }
     foreach ($bad in 'https://example.invalid/','file:///C:/','http://127.0.0.1:47831/other','http://127.0.0.1:70000/') {
         $refused = $false
