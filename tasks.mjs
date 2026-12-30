@@ -23,6 +23,7 @@ export class Tasks {
   busy=new Set();
   queued=new Map();
   writerConflicts=new Map();
+  guiding=false;
   trashDrafts=new Map();
   projects=[root];
   projectDetails=[];
@@ -189,16 +190,64 @@ export class Tasks {
     this.trackDesktop(id,entry,entry.input[0].text);
     return true;
   }
-  trackDesktop(id,entry,text){
-    const item={key:entry.clientUserMessageId,nativeId:entry.id,text,state:'desktop',since:Date.now()};
+  trackDesktop(id,entry,text,turnId){
+    const item={key:entry.clientUserMessageId,nativeId:entry.id,text,turnId,state:'desktop',since:Date.now()};
     this.queued.set(id,item);this.queueChanged(id);this.scheduleQueue(id,item,1200);
+  }
+  async guide(id,item,b,session){
+    if(!item?.nativeId||item.state!=='desktop'||item.key!==b.key||!b.turnId||
+      (item.turnId&&item.turnId!==b.turnId)||!session.permitted?.())throw fail(409,'消息或轮次已变化，请先核对原对话。');
+    if(this.guiding)throw fail(409,'电脑正在引导另一条消息，请稍候。');
+    const title=this.known.get(id)?.title;
+    const valid=async()=>{
+      if(!session.permitted()||this.queued.get(id)!==item||this.bridge.active.has(id))return false;
+      const [last,list]=await Promise.all([this.bridge.latestTurn(id),this.bridge.desktopQueue(id)]);
+      const entry=list[0];
+      return session.permitted()&&this.queued.get(id)===item&&!this.bridge.active.has(id)&&
+        last?.id===b.turnId&&(last.status==='inProgress'||(last.status==='interrupted'&&last.completedAt==null&&last.durationMs==null))&&
+        list.length===1&&entry.id===item.nativeId&&entry.clientUserMessageId===item.key&&
+        entry.input?.length===1&&entry.input[0].type==='text'&&entry.input[0].text===item.text;
+    };
+    if(!title||title==='新对话'||this.threads.some(t=>t.id!==id&&t.title===title))
+      throw fail(409,'无法唯一识别电脑窗口，请为对话设置不同的标题。排队状态未更改。');
+    this.guiding=true;
+    try{
+      if(!await valid())throw fail(409,'请核对当前轮次。电脑端队列中只能有这一条待引导的消息。');
+      item.state='locating';item.reason='正在定位电脑端的引导按钮';this.queueChanged(id);
+      const result=await this.bridge.guideDesktop({id,title,text:item.text},valid);
+      if(this.queued.get(id)!==item)throw fail(409,'消息已离开队列，请核对原对话。');
+      if(result==='invoked'||result==='unknown'){
+        item.state='guiding';item.turnId=b.turnId;item.requested=Date.now();
+        item.reason='正在核对本轮是否收到引导';this.queueChanged(id);
+        return {ok:true,queued:this.queueInfo(id)};
+      }
+      throw fail(409,result==='changed'?'电脑端轮次或消息已变化，未点击引导。':'未找到匹配的引导按钮。请打开电脑端原对话，再核对排队状态。');
+    }finally{
+      this.guiding=false;
+      if(this.queued.get(id)===item){
+        if(item.state==='locating'){
+          item.state='desktop';item.reason='未确认引导 · 请核对排队状态';this.queueChanged(id);
+        }
+        this.scheduleQueue(id,item,300);
+      }
+    }
   }
   async watchDesktop(id,item){
     item.checking=true;
     try{
       const list=await this.bridge.desktopQueue(id);
-      if(this.queued.get(id)!==item)return;
-      if(!list.some(q=>q.id===item.nativeId&&q.clientUserMessageId===item.key)){
+      if(this.queued.get(id)!==item||item.state==='locating')return;
+      const pending=list.some(q=>q.id===item.nativeId&&q.clientUserMessageId===item.key);
+      if(item.state==='guiding'){
+        const delivered=await this.bridge.guidedTurn(id,item.key);
+        if(this.queued.get(id)!==item)return;
+        if(!delivered&&Date.now()-item.requested<(pending?12000:120000))return;
+        if(!delivered&&pending){
+          item.state='desktop';item.reason='尚未引导 · 消息仍在排队';this.queueChanged(id);return;
+        }
+        this.broadcast({type:'guideResult',id,matched:delivered===item.turnId,delivered:!!delivered});
+      }
+      if(!pending||item.state==='guiding'){
         this.invalidate();this.clearQueued(id,item);return;
       }
       if(Date.now()-item.since>30000&&!item.reason){
@@ -278,7 +327,7 @@ export class Tasks {
     }else if(!this.known.has(id)||this.archived.has(id))throw fail(404,'当前列表里没有此任务，请刷新。');
     const queued=this.queued.get(id);
     if(action==='unqueue'){
-      if(!queued||queued.key!==b.key||queued.state==='sending')throw fail(409,'排队状态已改变，请刷新核对。');
+      if(!queued||queued.key!==b.key||['sending','locating','guiding'].includes(queued.state))throw fail(409,'排队状态已改变，请刷新核对。');
       if(queued.nativeId){
         if(this.busy.has(id)||!session.permitted?.())throw fail(409,'请核对连接和排队状态。');
         this.busy.add(id);
@@ -317,6 +366,7 @@ export class Tasks {
     if(this.busy.has(id))throw fail(409,'上一个操作尚未完成，请稍候。');
     this.busy.add(id);
     try{
+      if(action==='guide')return await this.guide(id,queued,b,session);
       if(action==='fork')return this.remember(await this.bridge.fork(id));
       if(action==='archive'||action==='trash'){
         const t=this.known.get(id);
@@ -382,7 +432,7 @@ export class Tasks {
           const key='c0debedd'+randomUUID().slice(8);
           const entry=await this.bridge.enqueueDesktop(id,b.text.trim(),key);
           this.writerConflicts.delete(id);
-          this.trackDesktop(id,entry,b.text.trim());
+          this.trackDesktop(id,entry,b.text.trim(),last.id);
           return {ok:true,queued:this.queueInfo(id)};
         }
         if(!live&&last.status!=='completed')throw fail(409,'原任务已经变化，请核对后重新发送。');

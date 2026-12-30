@@ -60,15 +60,17 @@ test('自动检查六小时缓存，手动刷新受限，失败不会触发请�
   now+=60_000;await assert.rejects(getUpdates(),/GitHub Releases/);assert.equal(api.mock.callCount(),calls);
 });
 test('REST 限流时只采用官方 latest 指向的稳定版及同一资产的官网摘要',async t=>{
-  const asset=makeAsset('v1.3','setup.exe'),path=new URL(asset.browser_download_url).pathname;
+  const {currentVersion,getUpdates}=await load();
+  const nextTag='v'+(Number(currentVersion.split('.')[0])+1)+'.0';
+  const asset=makeAsset(nextTag,'setup.exe'),path=new URL(asset.browser_download_url).pathname;
   const api=t.mock.method(globalThis,'fetch',async(url,options)=>{
     if(url===endpoint)return new Response('',{status:403});
-    if(url===origin+'/latest'&&options.redirect==='manual')return new Response(null,{status:302,headers:{location:origin+'/tag/v1.3'}});
-    if(url===origin+'.atom')return new Response('<entry><link href="'+origin+'/tag/v1.3"/><title>发布说明</title><content type="html">&lt;p&gt;内容&lt;/p&gt;</content></entry>');
-    if(url===origin+'/expanded_assets/v1.3')return new Response('<li><a href="'+path+'"></a><span>sha256:'+digest+'</span></li><li><a href="'+path.replace('setup.exe','windows.zip')+'"></a></li><li>sha256:'+digest+'</li>');
+    if(url===origin+'/latest'&&options.redirect==='manual')return new Response(null,{status:302,headers:{location:origin+'/tag/'+nextTag}});
+    if(url===origin+'.atom')return new Response('<entry><link href="'+origin+'/tag/'+nextTag+'"/><title>发布说明</title><content type="html">&lt;p&gt;内容&lt;/p&gt;</content></entry>');
+    if(url===origin+'/expanded_assets/'+nextTag)return new Response('<li><a href="'+path+'"></a><span>sha256:'+digest+'</span></li><li><a href="'+path.replace('setup.exe','windows.zip')+'"></a></li><li>sha256:'+digest+'</li>');
     throw Error('unexpected host');
   });
-  const data=await (await load()).getUpdates();
+  const data=await getUpdates();
   assert.equal(api.mock.callCount(),4);assert.equal(data.source,'web');assert.equal(data.available,true);
   assert.equal(data.history[0].notes,'内容');assert.deepEqual(data.history[0].assets.map(a=>a.url),[asset.browser_download_url]);
 });

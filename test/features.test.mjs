@@ -492,3 +492,70 @@ test('桌面接续拒绝过期授权、插件、网页自己的活动轮次和�
   await assert.rejects(f.queue());
   assert.ok(!f.calls.includes('thread/queue/add'));
 });
+
+async function guideFixture(t){
+  const f=await desktopFixture(t);
+  f.doc.title='测试任务';
+  f.tasks.threads=[f.doc];
+  const {queued}=await f.queue();
+  const item=f.tasks.queued.get('t');
+  const guide=()=>f.tasks.action('t','guide',{key:queued.key,turnId:'pc-turn'},f.session);
+  return {...f,guide,item};
+}
+test('引导只对当前轮次和手机队列标识生效，收到当前轮的用户消息后才确认',async t=>{
+  const f=await guideFixture(t);
+  f.bridge.guideDesktop=async(req,valid)=>{
+    assert.deepEqual(req,{id:'t',title:f.doc.title,text:f.data.text});
+    assert.equal(await valid(),true);
+    await assert.rejects(f.tasks.action('t','unqueue',{key:f.item.key},f.session));
+    return 'invoked';
+  };
+  assert.equal((await f.guide()).queued.state,'guiding');
+  f.pending.length=0;
+  f.bridge.guidedTurn=async()=>null;
+  await f.tasks.runQueue('t',f.item);
+  assert.equal(f.tasks.queueInfo('t').state,'guiding');
+  assert.equal(f.events.some(e=>e.type==='guideResult'),false);
+  f.bridge.guidedTurn=async(id,key)=>{assert.equal(key,f.item.key);return 'pc-turn';};
+  await f.tasks.runQueue('t',f.item);
+  assert.equal(f.events.find(e=>e.type==='guideResult').matched,true);
+  assert.equal(f.tasks.queueInfo('t'),null);
+  assert.equal(f.calls.filter(m=>m==='thread/queue/add').length,1);
+});
+test('引导前复查授权、桌面轮次及消息，状态变化时不点击、不重发',async t=>{
+  for(const change of ['revoke','newTurn','edit','extra','own','gone']){
+    const f=await guideFixture(t);
+    f.bridge.guideDesktop=async(req,valid)=>{
+      if(change==='revoke')f.session.permitted=()=>false;
+      if(change==='newTurn')f.last.id='other';
+      if(change==='edit')f.pending[0].input[0].text='已修改';
+      if(change==='extra')f.pending.push({id:'other'});
+      if(change==='own')f.bridge.active.set('t','another');
+      if(change==='gone')f.pending.length=0;
+      assert.equal(await valid(),false);
+      return 'changed';
+    };
+    await assert.rejects(f.guide(),/未点击引导/);
+    assert.equal(f.tasks.busy.size,0);
+    assert.equal(f.item.state,'desktop');
+    assert.equal(f.calls.filter(m=>m==='thread/queue/add').length,1);
+    assert.equal(f.calls.includes('thread/queue/delete'),false);
+  }
+});
+test('无法识别窗口时保留排队消息，进入下一轮不能记作引导成功',async t=>{
+  const f=await guideFixture(t);
+  f.tasks.threads.push({id:'other',title:f.doc.title});
+  f.bridge.guideDesktop=async()=>assert.fail('ambiguous title');
+  await assert.rejects(f.guide(),/唯一识别/);
+  f.tasks.threads.pop();
+  f.bridge.guideDesktop=async()=>'unmatched';
+  await assert.rejects(f.guide(),/未找到匹配/);
+  assert.equal(f.item.state,'desktop');
+  f.bridge.guideDesktop=async()=>'invoked';
+  await f.guide();
+  f.pending.length=0;
+  f.bridge.guidedTurn=async()=>'new-turn';
+  await f.tasks.runQueue('t',f.item);
+  assert.equal(f.events.find(e=>e.type==='guideResult').matched,false);
+  assert.equal(f.calls.filter(m=>m==='thread/queue/add').length,1);
+});

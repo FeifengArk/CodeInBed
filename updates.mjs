@@ -1,6 +1,6 @@
 import {Buffer} from 'node:buffer';
 
-export const currentVersion = '1.2.1';
+export const currentVersion = '1.3.0';
 const repo = 'FeifengArk/CodeInBed';
 const releases = 'https://github.com/' + repo + '/releases';
 const api = 'https://api.github.com/repos/' + repo + '/releases?per_page=100';

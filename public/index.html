@@ -115,6 +115,7 @@
 </aside>
 <aside id="queuedNote" hidden>
   <div role="status"><strong id="queueState"></strong><span id="queuePreview"></span></div>
+  <button type="button" id="guideQueued" hidden>引导</button>
   <button type="button" id="unqueueBtn">撤回</button>
 </aside>
 <div class="run-actions">
@@ -131,6 +132,7 @@
 <div class="option model"><select id="modelSelect" hidden aria-label="选择模型"><option>默认模型</option></select></div>
 <div class="option effort"><svg><use href="#effort"/></svg><select id="effortSelect" hidden aria-label="推理强度"><option>默认</option></select></div>
 <button type="button" id="followBtn" hidden>排队发送</button>
+<button type="button" id="guideBtn" hidden>立即引导</button>
 <button type="submit" id="sendBtn" aria-label="发送消息" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
 <button type="button" id="stopBtn" aria-label="停止任务" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/></svg>停止</button>
 </div></form>

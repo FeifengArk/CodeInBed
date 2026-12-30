@@ -255,7 +255,7 @@ async function route(req,res){
     creating++;
     try{return json(res,201,await tasks.create(await body(req)));}finally{creating--;}
   }
-  const match=key.match(/^\/api\/threads\/([a-zA-Z0-9_-]{1,100})(?:\/(send|steer|queue|unqueue|stop|pause|resume|archive|trash|restore|fork|pin|unread))?$/);
+  const match=key.match(/^\/api\/threads\/([a-zA-Z0-9_-]{1,100})(?:\/(send|steer|queue|guide|unqueue|stop|pause|resume|archive|trash|restore|fork|pin|unread))?$/);
   if(!match)throw err(404,'没有这个页面。');
   const [,id,action]=match;
   if(get&&!action)return json(res,200,await tasks.read(id));

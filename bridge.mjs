@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import {detectCodex} from './codex-path.mjs';
+import {invokeDesktopGuide} from './desktop-guide.mjs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import {LiveSteps, presentItem, discoverTools, displayText} from './activity.mjs';
@@ -101,7 +102,7 @@ export class Bridge extends EventEmitter {
         if (waiting) msg.error ? waiting.reject(new Error(clean(msg.error.message))) : waiting.resolve(msg.result);
       }
     });
-    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.2.1'},capabilities:{experimentalApi:true,requestAttestation:false}})
+    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.3.0'},capabilities:{experimentalApi:true,requestAttestation:false}})
       .then(() => this.write({method:'initialized'})).catch(e => { if(this.child === p) this.close(); throw e; });
     return this.ready;
   }
@@ -478,6 +479,14 @@ export class Bridge extends EventEmitter {
     if(result.turnId!==turnId)throw conflict('任务状态已变化，请先核对对话。');
     this.emit('event',{type:'updated',id});
     return {ok:true,turnId};
+  }
+  async guideDesktop(request,canInvoke){
+    return invokeDesktopGuide(request,canInvoke);
+  }
+  async guidedTurn(id,clientId){
+    await this.start();
+    const {data}=await this.rpc('thread/items/list',{threadId:id,limit:100,sortDirection:'desc'});
+    return data.find(({item})=>item.type==='userMessage'&&item.clientId===clientId)?.turnId||null;
   }
   async desktopQueue(id){
     await this.start();

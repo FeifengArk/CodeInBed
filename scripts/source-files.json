@@ -15,6 +15,8 @@
   "activity.mjs",
   "bridge.mjs",
   "codex-path.mjs",
+  "desktop-guide.mjs",
+  "desktop-guide.ps1",
   "manage.mjs",
   "network.mjs",
   "network-port.ps1",

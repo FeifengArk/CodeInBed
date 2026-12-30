@@ -203,3 +203,19 @@ details[open]>summary>.log-caret{transform:rotate(45deg) translate(-2px,-1px)}
 #checkAgain:disabled{opacity:.55}
 #projectError:not(:empty){color:#894632;font-size:.82rem;margin:4px 0 14px;overflow-wrap:anywhere}
 #projectSync{align-self:center;color:#526f61;background:#f1f6f3;border-radius:10px;padding:5px 12px;margin-top:5px;font-size:.76rem;line-height:1.45}
+
+/* Compact project overview. The active project stays visible even while folded. */
+.current-project>.group-bar .group-title{color:var(--green);font-weight:700}
+.current-project>.group-bar .group-head::before{background:var(--green)}
+.group-head{min-width:0}
+.group-head .group-title{min-width:0;flex:1}
+.group-live,.group-unread{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:.69rem;font-weight:500;white-space:nowrap;color:var(--green)}
+.group-live::before,.group-unread::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.group-unread{color:#45699c}
+
+#guideBtn,#guideQueued{flex:none;border-radius:18px;color:white;background:var(--green);font-weight:600;font-size:.8125rem;padding:0 13px;min-height:38px;white-space:nowrap}
+#guideQueued{border-radius:10px;min-height:34px;padding:0 12px}
+#guideBtn:disabled,#guideQueued:disabled{background:#e2ece5;color:#597869}
+#composer:has(#guideBtn:not([hidden])) #followBtn{color:var(--green);background:#edf4ef}
+#composer:has(#guideBtn:not([hidden])) #followBtn:disabled{color:#6c8076}
+@media(max-width:380px){#composer:has(#guideBtn:not([hidden])) .tools::before{display:none}}

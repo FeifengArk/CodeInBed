@@ -301,3 +301,52 @@ test('已完成对话被电脑占用时展示原对话权限说明，确认后�
     assert.equal(p.get('promptInput').value,confirm?'':'原对话接续');
   }
 });
+
+test('置顶快捷入口和原项目共用同一对话，默认折叠项目，搜索不改变展开状态',async()=>{
+  const p=await writerPage();
+  const data={threads:[
+    {id:'b',title:'另一个任务',cwd:'D:/second',status:'running',updatedAt:25},
+    {id:'a',title:'常用对话',cwd:'D:/demo',status:'idle',updatedAt:12,pinned:true},
+    {id:'c',title:'最近对话',cwd:'D:/demo',status:'idle',updatedAt:20}
+  ]};
+  p.context.mergeList(data);
+  const groups=()=>p.get('threadList').childNodes[0].childNodes;
+  const items=g=>g.childNodes.at(-1);
+  const head=g=>g.childNodes[0].childNodes[0];
+  const ids=g=>items(g).childNodes.map(row=>row.childNodes[0].dataset.id).join(',');
+  const [pins,first,second]=groups();
+  assert.equal(groups().length,3);
+  assert.equal(ids(pins),'a');assert.equal(ids(first),'c,a');assert.equal(ids(second),'b');
+  assert.ok(items(first).hidden&&items(second).hidden);
+  assert.equal(items(pins).hidden,false);
+  head(first).onclick();p.context.list();
+  assert.equal(items(groups()[1]).hidden,false);
+  p.get('searchInput').value='常用对话';p.context.list();
+  assert.equal(groups().length,1);assert.equal(ids(groups()[0]),'a');
+  p.get('searchInput').value='';p.context.list();
+  assert.equal(items(groups()[1]).hidden,false);assert.equal(items(groups()[2]).hidden,true);
+  p.context.handleEvent({id:'a',type:'flags',pinned:false});
+  assert.equal(groups().length,2);assert.equal(ids(groups()[0]),'c,a');
+});
+test('桌面插话与排队独立，直接引导要确认，已排队后再引导不重复入队',async()=>{
+  for(const direct of [true,false]){
+    const p=await writerPage();
+    p.event('status','pc-turn',{external:true,status:'running'});
+    p.write('请调整方向');
+    assert.equal(p.get('guideBtn').hidden,false);
+    await p.get('guideBtn').onclick();assert.equal(p.calls.length,0);
+    p.api.confirm=()=>true;
+    p.api.queue=()=>({queued:{key:'owned',state:'desktop',preview:'请调整方向'}});
+    p.api.guide=()=>({ok:true});
+    if(direct)await p.get('guideBtn').onclick();
+    else{
+      await p.get('followBtn').onclick();
+      assert.equal(p.get('guideQueued').hidden,false);
+      await p.get('guideQueued').onclick();
+    }
+    const queue=p.calls.filter(c=>c.path.endsWith('/queue')),guide=p.calls.filter(c=>c.path.endsWith('/guide'));
+    assert.equal(queue.length,1);assert.equal(guide.length,1);
+    assert.equal(guide[0].body.key,'owned');assert.equal(guide[0].body.turnId,'pc-turn');
+    assert.equal(p.get('promptInput').value,'');
+  }
+});

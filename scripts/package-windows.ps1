@@ -78,7 +78,7 @@ using System.Reflection;
     $sources = [ordered]@{}
     foreach ($name in $files) {
         if ($name -match '^public/' -or $name -match '^[^/]+\.(cmd|mjs|ico|md)$' -or
-            $name -in @('LICENSE','package.json','package-lock.json','network-port.ps1','scripts/shortcut.cmd','scripts/desktop-shortcut.ps1','scripts/DesktopShortcut.cs')) {
+            $name -in @('LICENSE','package.json','package-lock.json','network-port.ps1','desktop-guide.ps1','scripts/shortcut.cmd','scripts/desktop-shortcut.ps1','scripts/DesktopShortcut.cs')) {
             $sources[$name] = Join-Path $root $name
         }
     }

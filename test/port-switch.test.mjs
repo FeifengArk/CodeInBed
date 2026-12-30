@@ -20,7 +20,7 @@ test('独立服务可在端口冲突后切换地址并保存设置',{timeout:150
   let svc,base;
   try{
    await mkdir(path.join(dir,'.runtime'));
-   for(const file of ['server.mjs','updates.mjs','network.mjs','access.mjs','tasks.mjs','bridge.mjs','activity.mjs','codex-path.mjs','DISCLAIMER.md'])await copyFile(path.join(project,file),path.join(dir,file));
+   for(const file of ['server.mjs','updates.mjs','network.mjs','access.mjs','tasks.mjs','bridge.mjs','desktop-guide.mjs','desktop-guide.ps1','activity.mjs','codex-path.mjs','DISCLAIMER.md'])await copyFile(path.join(project,file),path.join(dir,file));
    await writeFile(path.join(dir,'.runtime','settings.json'),JSON.stringify({preferredPort:taken}));
    svc=spawn(process.execPath,['server.mjs','--local'],{cwd:dir,windowsHide:true,stdio:['ignore','ignore','inherit']});
    let actual;

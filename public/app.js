@@ -31,7 +31,7 @@ let threads=[],trash=[],archive=[],models=[],projects=[],projectInfo=new Map(),d
 let current='',active={},view='all',loading=false,sending=false,creating=false,ready=false,stopping=false;
 let stream,toastTimer,live,seq=0,version=0,revision=0,stopReadyAt=0,lastSignal=0,syncing=false;
 let menuId='',inTrash=false,acting=false,selectedAgent='Codex',refreshing,newPort=0;
-const drafts=new Map(), recent=new Map(), collapsed=new Set();
+const drafts=new Map(), recent=new Map(), groupVisibility=new Map();
 const turnRevisions=new Map();
 let queuedLink='';
 const pickedByThread=new Map();
@@ -48,7 +48,6 @@ function hint(){
 }
 window.addEventListener('bedside:settings',hint);hint();
 
-try { for(const p of JSON.parse(pref('collapsed')||'[]'))collapsed.add(p); } catch {}
 let offline=false,revoked=false,resyncing=false,resyncNeeded=false;
 async function api(path, body) {
   const post=body!==undefined;
@@ -188,14 +187,18 @@ function controls(){
   $('followBtn').hidden=!follow;
   $('followBtn').textContent=active.external?'排队发送':'补充指令';
   $('followBtn').disabled=!ready||busy||!hasText||!active.turnId;
+  $('guideBtn').hidden=!follow||!active.external;
+  $('guideBtn').disabled=$('followBtn').disabled;
+  $('guideQueued').hidden=!running||!active.external||queued?.state!=='desktop';
+  $('guideQueued').disabled=!ready||busy||!active.turnId;
   $('branchLive').hidden=!running||!active.external||!!queued;
   $('branchLive').disabled=busy||!ready;
-  $('promptInput').placeholder=running?(active.external?'写好下一条，等电脑完成后发送…':'给正在进行的任务补充指令…'):'给 Codex 发消息…';
+  $('promptInput').placeholder=running?(active.external?'引导当前任务，或排到下一轮…':'给正在进行的任务补充指令…'):'给 Codex 发消息…';
   $('queuedNote').hidden=!queued;
   if(queued){
     $('queueState').textContent=queued.reason||({desktop:'已交给 Codex · 等待原对话处理',waiting:'已排队 · 等待电脑完成本轮',writer:'已排队 · 等待桌面端释放对话',sending:'正在发送排队消息'})[queued.state]||'已排队';
     $('queuePreview').textContent=queued.preview;
-    $('unqueueBtn').disabled=busy||queued.state==='sending';
+    $('unqueueBtn').disabled=busy||['sending','locating','guiding'].includes(queued.state);
     $('unqueueBtn').textContent=queued.state==='held'?'取回草稿':'撤回';
   }
   $('sendBtn').disabled=!ready||busy||running||!!queued||!directory||!hasText;
@@ -391,23 +394,44 @@ function list(){
     const count=key==='trash'?trash.length:key==='archive'?archive.length:threads.filter(filters[key]||filters.all).length;
     n.textContent=String(count);n.hidden=count===0;
   }
-  const source=view==='trash'?trash:view==='archive'?archive:[...threads].sort(pinSort);
+  const source=view==='trash'?trash:view==='archive'?archive:threads;
+  const pins=[],matches=new Set();
   for(const t of source){
-    if(!filters[view](t))continue;
+    if(matches.has(t.id)||!filters[view](t))continue;
     if(q&&t.id.toLowerCase()!==q&&![t.title,t.cwd,t.agent,projectName(t.cwd)].join(' ').toLowerCase().includes(q))continue;
-    const key=t.pinned&&(view==='all'||view==='pinned')?pinGroup:pathKey(t.cwd);
+    matches.add(t.id);
+    if(t.pinned&&(view==='pinned'||(view==='all'&&!q)))pins.push(t);
+    if(view==='pinned')continue;
+    const key=pathKey(t.cwd);
     if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);
   }
-  for(const [key,rows] of groups){
+  // The pinned section is a shortcut. A thread always remains in its project.
+  const sections=[...groups];
+  const selected=pathKey(threads.find(t=>t.id===current)?.cwd||directory);
+  const live=t=>t.status==='running'||!!t.queued;
+  if(view==='all'){
+    for(const [,rows] of sections)rows.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+    const rank=([key,rows])=>key===selected?0:rows.some(live)?1:2;
+    sections.sort((a,b)=>rank(a)-rank(b)||(b[1][0].updatedAt||0)-(a[1][0].updatedAt||0));
+  }
+  if(pins.length)sections.unshift([pinGroup,pins.sort(pinSort)]);
+  for(const [key,rows] of sections){
     const pins=key===pinGroup,dir=rows[0].cwd,name=pins?'已置顶':projectName(dir);
     const section=el('section',pins?'thread-group pin-group':'thread-group');
     const bar=el('div','group-bar'),head=button('group-head',null,pins?name:dir),items=el('div','thread-items');
-    head.append(el('span','group-title',name),el('span','group-count',rows.length));
-    items.hidden=view!=='pinned'&&!q&&collapsed.has(key);
+    const selectedProject=!pins&&key===selected;
+    if(selectedProject)section.classList.add('current-project');
+    head.append(el('span','group-title',name));
+    const working=rows.filter(live).length,unread=rows.filter(t=>t.unread).length;
+    if(!pins&&working)head.append(el('span','group-live',working+' 进行中'));
+    else if(!pins&&unread)head.append(el('span','group-unread',unread+' 未读'));
+    head.append(el('span','group-count',rows.length));
+    const visibilityKey=view+'|'+key;
+    items.hidden=!q&&view!=='pinned'&&!(groupVisibility.get(visibilityKey)??(pins||view!=='all'));
     head.setAttribute('aria-expanded',String(!items.hidden));
     head.onclick=()=>{
       items.hidden=!items.hidden;head.setAttribute('aria-expanded',String(!items.hidden));
-      if(items.hidden)collapsed.add(key);else collapsed.delete(key);save('collapsed',JSON.stringify([...collapsed]));
+      if(!q)groupVisibility.set(visibilityKey,!items.hidden);
     };
     bar.append(head);
     const valid=projects.find(p=>pathKey(p)===key);
@@ -602,8 +626,6 @@ function openLink(){
   if(creating||acting||sending){queuedLink=id;return;}
   $('workspaceDialog').close();$('actionDialog').close();
   view='all';$('searchInput').value='';
-  const target=threads.find(t=>t.id===id);
-  if(target)collapsed.delete(pathKey(target.cwd));
   openThread(id,false);
 }
 function acceptDoc(doc){
@@ -612,7 +634,7 @@ function acceptDoc(doc){
   const row={...summary,updatedAt:doc.updatedAt||Date.now()/1000};
   recent.set(doc.id,{row,expires:Date.now()+60000});
   threads=[row,...threads.filter(t=>t.id!==doc.id)];
-  view='all';$('searchInput').value='';collapsed.delete(pathKey(doc.cwd));save('collapsed',JSON.stringify([...collapsed]));
+  view='all';$('searchInput').value='';groupVisibility.set('all|'+pathKey(doc.cwd),true);
   select(doc.id);renderDoc(doc);bottom();
 }
 async function createChat(cwd,autoSend=false){
@@ -722,7 +744,7 @@ async function runAction(id,action,deleted=false){
     }else if(op==='pin'||op==='unread'){
       patchRow(id,op==='pin'?pinFields(result):{unread:body.value,autoUnread:false});
       if(action==='pin'){
-        collapsed.delete(pinGroup);save('collapsed',JSON.stringify([...collapsed]));
+        groupVisibility.set('all|'+pinGroup,true);
         if(view==='all'||view==='pinned')$('threadList').scrollTop=0;
       }
       list();
@@ -750,6 +772,10 @@ async function runAction(id,action,deleted=false){
   finally{acting=false;controls();}
 }
 function handleEvent(ev){
+  if(ev.type==='guideResult'){
+    if(ev.id===current)toast(ev.matched?'已引导当前轮次':ev.delivered?'消息已进入其他轮次，请核对对话':'未确认引导结果，请先核对原对话');
+    return;
+  }
   if(ev.type==='queue'){
     patchRow(ev.id,{queued:ev.queued});
     list();if(ev.id===current){controls();if(!ev.queued)for(const ms of [350,2400,6500])setTimeout(()=>{if(current===ev.id)reconcile(true);},ms);}
@@ -819,21 +845,40 @@ function handleEvent(ev){
   }
   if(follow)bottom();
 }
-async function followUp(conflict=null){
+function confirmGuide(alreadyQueued){
+  return confirmAction('引导电脑端当前任务？',
+    (alreadyQueued?'将使用已排队的这条消息。':'消息会先进入 Codex 原生队列。')+
+    '电脑可能切换到此对话，并通过 Windows 辅助功能点击「引导」。沿用桌面端权限。若未能引导，消息可能仍会在下一轮执行。','确认引导');
+}
+async function guideQueued(){
+  const id=current,item=active.queued,turnId=active.turnId;
+  const valid=()=>id===current&&turnId&&turnId===active.turnId&&active.external&&active.status==='running'&&
+    item?.state==='desktop'&&active.queued?.key===item.key&&ready&&!sending&&!creating&&!loading&&!acting;
+  if(!valid()||!await confirmGuide(true)||!valid())return;
+  acting=true;controls();
+  try{await api(pathOf(id)+'/guide',{key:item.key,turnId});}
+  catch(e){toast(e.message);}
+  finally{acting=false;controls();if(id===current)reconcile(true);}
+}
+async function followUp(conflict=null,guide=false){
   const id=current,turnId=conflict?conflict.attempt.previousTurn:active.turnId,queue=!!conflict||!!active.external;
   const text=$('promptInput').value.trim();
   const valid=()=>id===current&&turnId&&text&&ready&&!active.queued&&!sending&&!creating&&!loading&&!acting&&
     (conflict?writerConflicts.get(id)===conflict&&!conflict.separate:active.status==='running'&&turnId===active.turnId);
   if(!valid())return;
   if(tools.get().length)return toast('本轮只能追加文字，请先移除已选插件。');
-  if(queue&&!await confirmAction('发送到电脑端原对话？','沿用电脑原对话的模型、权限和审批设置。若任务正在运行，这条消息会接在本轮之后。请保持电脑端打开。关闭网页后仍会执行，开始前可以撤回。','确认发送'))return;
+  if(guide&&(!queue||conflict||!await confirmGuide(false)))return;
+  if(queue&&!guide&&!await confirmAction('发送到电脑端原对话？','沿用电脑原对话的模型、权限和审批设置。若任务正在运行，这条消息会接在本轮之后。请保持电脑端打开。关闭网页后仍会执行，开始前可以撤回。','确认发送'))return;
   if(!valid()||text!==$('promptInput').value.trim()||tools.get().length)return;
   sending=true;controls();
   try{
     const result=await api(pathOf(id)+(queue?'/queue':'/steer'),{turnId,text,...(queue?{native:true}:{})});
     if(queue){writerConflicts.delete(id);patchRow(id,{queued:result.queued});list();}
     if(getDraft(id).text.trim()===text)setDraft(id,{text:'',attachments:[]});
-    if(!queue){
+    if(guide){
+      if(current===id)controls();
+      await api(pathOf(id)+'/guide',{turnId,key:result.queued.key});
+    }else if(!queue){
       if(id===current){live=null;message('user',text);bottom();}
       toast('已补充到当前任务');
     }
@@ -1000,6 +1045,8 @@ $('retryOriginal').onclick=()=>recoverAction(false);
 $('forkContinue').onclick=()=>recoverAction(true);
 $('stopBtn').onclick=stop;
 $('followBtn').onclick=()=>followUp();
+$('guideBtn').onclick=()=>followUp(null,true);
+$('guideQueued').onclick=guideQueued;
 $('waitWriter').onclick=()=>followUp(writerConflicts.get(current));
 $('branchLive').onclick=()=>runAction(current,'fork');
 $('unqueueBtn').onclick=unqueue;
