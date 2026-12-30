@@ -1,4 +1,4 @@
-# CodeInBed v1.2
+# CodeInBed v1.2.1
 
 Use Codex on your Windows PC from a phone browser over a trusted LAN or an optional Tailscale private network. An independent companion for Cockpit Tools users.
 
@@ -18,9 +18,9 @@ CodeInBed 可供 Cockpit Tools 用户搭配使用，独立运行，无需安装 
 
 | 拿到的文件 | 首次使用 |
 | --- | --- |
-| `CodeInBed-v1.2-setup.exe` | 双击后自动解压并在默认浏览器打开网页。要选择目录，按住 Shift 双击。 |
-| `CodeInBed-v1.2-windows.zip` | 全部解压到可写目录，再双击里面的 `CodeInBed.exe`。 |
-| `CodeInBed-v1.2-source.zip` 或源码仓库 | 安装 [Node.js](https://nodejs.org/en/download) 22 或更高版本的最新安全更新，在项目目录运行 `npm.cmd ci --ignore-scripts`，再双击「启动CodeInBed.cmd」。 |
+| `CodeInBed-v1.2.1-setup.exe` | 双击后自动解压并在默认浏览器打开网页。要选择目录，按住 Shift 双击。 |
+| `CodeInBed-v1.2.1-windows.zip` | 全部解压到可写目录，再双击里面的 `CodeInBed.exe`。 |
+| `CodeInBed-v1.2.1-source.zip` 或源码仓库 | 安装 [Node.js](https://nodejs.org/en/download) 22 或更高版本的最新安全更新，在项目目录运行 `npm.cmd ci --ignore-scripts`，再双击「启动CodeInBed.cmd」。 |
 
 发布的 CodeInBed EXE 未签名，请仅从可信渠道下载并核对 SHA-256。要恢复桌面图标，双击项目里的「创建桌面快捷方式.cmd」。详见[安装和桌面图标](使用说明.md#安装和桌面图标)。
 
@@ -31,11 +31,11 @@ CodeInBed 可供 Cockpit Tools 用户搭配使用，独立运行，无需安装 
 3. 手机扫描所选入口的二维码。两个入口可同时使用，各自配对。入口和端口以电脑为准，默认端口为 `47831`。切换网络或地址后点「重新检测」。
 4. 只想关闭某个入口，在对应页签点「关闭」。全部停用可双击 **停止CodeInBed.cmd**。关闭浏览器后服务仍在运行。
 
-遇到「仅本机可用」或手机无法打开时，请看[连接排查](使用说明.md#启用手机连接)。旧版用户请先停止旧服务，再从 [GitHub Releases](https://github.com/FeifengArk/CodeInBed/releases) 下载 v1.2。此后可以在电脑设置里查看更新记录，选择下载安装版或便携版。
+遇到「仅本机可用」或手机无法打开时，请看[连接排查](使用说明.md#启用手机连接)。旧版用户请先停止旧服务，再从 [GitHub Releases](https://github.com/FeifengArk/CodeInBed/releases) 下载 v1.2.1。此后可以在电脑设置里查看更新记录，选择下载安装版或便携版。
 
 ## 功能
 
-- 在电脑网页版启动任务，手机可直接补充文字。桌面客户端发起的任务可排队发送下一条，或从已保存的上下文分叉。
+- 在电脑网页版启动任务，手机可直接补充文字。桌面客户端仍打开的对话可直接继续。运行时点「排队发送」，本轮结束后由电脑在原对话处理。确认前请核对电脑端权限，退出网页或解除配对不会取消已提交的消息。
 - 锁屏、切换网络或回到前台后自动重连并核对进度。详见[跨设备接续](使用说明.md#跨设备接续)。
 
 - 旧对话被其他客户端占用时，保留本页草稿和插件，可重试原对话或分叉后确认发送。

@@ -101,7 +101,7 @@ export class Bridge extends EventEmitter {
         if (waiting) msg.error ? waiting.reject(new Error(clean(msg.error.message))) : waiting.resolve(msg.result);
       }
     });
-    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.2.0'},capabilities:{experimentalApi:true,requestAttestation:false}})
+    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.2.1'},capabilities:{experimentalApi:true,requestAttestation:false}})
       .then(() => this.write({method:'initialized'})).catch(e => { if(this.child === p) this.close(); throw e; });
     return this.ready;
   }
@@ -433,11 +433,11 @@ export class Bridge extends EventEmitter {
     let updatedAt;
     if(forSend && last?.status==='interrupted' && unfinished(last)){
       const {thread}=await this.rpc('thread/read',{threadId:id,includeTurns:false});
-      if(thread.status?.type==='active')throw busyError();
+      if(thread.status?.type==='active')throw Object.assign(busyError(),{waitingForWriter:true});
       if(this.loaded.has(id)&&thread.status?.type==='idle')return;
       updatedAt=thread.updatedAt;
     }
-    if (unfinished(last,updatedAt)) throw busyError();
+    if (unfinished(last,updatedAt)) throw Object.assign(busyError(),{waitingForWriter:forSend});
     if (this.active.has(id) || this.starting.has(id)) throw conflict('该会话正在工作，请等待任务结束。');
   }
   async fork(id) {
@@ -478,6 +478,30 @@ export class Bridge extends EventEmitter {
     if(result.turnId!==turnId)throw conflict('任务状态已变化，请先核对对话。');
     this.emit('event',{type:'updated',id});
     return {ok:true,turnId};
+  }
+  async desktopQueue(id){
+    await this.start();
+    const {data,nextCursor}=await this.rpc('thread/queue/list',{threadId:id,limit:50});
+    if(!Array.isArray(data)||nextCursor)throw conflict('无法核对完整的 Codex 队列，请先在电脑检查。');
+    return data;
+  }
+  async enqueueDesktop(id,text,key){
+    // One write only. If the acknowledgement is lost, check its client ID without replaying it.
+    let result;
+    try{
+      const {queuedSubmission}=await this.rpc('thread/queue/add',{
+        threadId:id,clientUserMessageId:key,input:[{type:'text',text,text_elements:[]}]
+      });
+      if(queuedSubmission?.clientUserMessageId===key&&queuedSubmission.id)result=queuedSubmission;
+    }catch{}
+    if(!result)result=(await this.desktopQueue(id).catch(()=>[])).find(q=>q.clientUserMessageId===key);
+    if(!result?.id)throw conflict('尚未确认 Codex 是否收到，请先核对原对话，勿重复提交。');
+    return result;
+  }
+  async withdrawDesktop(id,queuedSubmissionId){
+    await this.start();
+    const result=await this.rpc('thread/queue/delete',{threadId:id,queuedSubmissionId});
+    return result.deleted===true;
   }
   async latestTurn(id){
     await this.start();

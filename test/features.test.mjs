@@ -75,6 +75,7 @@ test('自动已读只匹配同一轮次，不会清除手动未读，桌面完�
   await tasks.action('a','unread',{value:false});
   tasks.observe({...row,external:true,turnId:'two'});
   b.read=async()=>({...row,status:'idle',turnId:'two'});
+  b.desktopQueue=async()=>[];
   assert.equal((await tasks.read('a')).autoUnread,true);
   assert.equal((await auto('two')).unread,false);
 });
@@ -113,7 +114,7 @@ test('桌面置顶按分组顺序显示，打开详情或切换未读不丢失�
       return {data:rows};
     }
     if(method==='thread/read')return {thread:rows[0]};
-    if(method==='thread/turns/list'||method==='thread/items/list')return {data:[]};
+    if(['thread/turns/list','thread/items/list','thread/queue/list'].includes(method))return {data:[]};
     assert.fail('列表和未读操作不应写入桌面分组');
   };
   const listed=await tasks.list();
@@ -394,4 +395,100 @@ test('唤醒时补回当前回复，历史已包含的前缀不会显示两遍�
   assert.equal(result.messages.length,1);assert.equal(result.messages[0].text,'前半后半');
   assert.equal(result.messages[0].streaming,true);
   b.finish('chat',{id:'t',status:'completed'});assert.equal(b.replies.size,0);
+});
+
+async function desktopFixture(t){
+  const {tasks:{Tasks}}=await isolated(t);
+  const bridge=new Bridge(),events=[],calls=[],pending=[];
+  bridge.start=async()=>{};
+  const last={id:'pc-turn',status:'inProgress'};
+  const doc={id:'t',turnId:last.id,external:true,status:'running'};
+  bridge.read=async()=>({...doc});
+  bridge.latestTurn=async()=>({...last});
+  bridge.rpc=async(method,b)=>{
+    assert.equal(b.threadId,'t');
+    calls.push(method);
+    if(method==='thread/queue/list')return {data:pending.slice(),nextCursor:null};
+    if(method==='thread/queue/add'){
+      const queuedSubmission={...b,id:'own'};
+      pending.push(queuedSubmission);
+      return {queuedSubmission};
+    }
+    if(method==='thread/queue/delete'){
+      const i=pending.findIndex(q=>q.id===b.queuedSubmissionId);
+      if(i>=0)pending.splice(i,1);
+      return {deleted:i>=0};
+    }
+    assert.fail('Unexpected RPC '+method);
+  };
+  const tasks=new Tasks(bridge,e=>events.push(e));
+  tasks.scheduleQueue=()=>{};
+  tasks.known.set('t',doc);
+  const session={scope:'lan',permitted:()=>true};
+  const data={native:true,turnId:last.id,text:'桌面接续'};
+  const queue=()=>tasks.action('t','queue',data,session);
+  return {bridge,tasks,events,calls,pending,last,doc,session,data,queue};
+}
+test('手机向仍在运行的电脑对话提交一次，刷新恢复队列，撤回只影响本条',async t=>{
+  const f=await desktopFixture(t);
+  f.pending.push({id:'unrelated',clientUserMessageId:'other',input:[{type:'text',text:'other'}]});
+  const {queued}=await f.queue();
+  assert.equal(queued.state,'desktop');
+  assert.equal(f.pending[1].input[0].text,f.data.text);
+  f.tasks.revokeQueue('lan');
+  await assert.rejects(f.queue());
+  f.tasks.queued.clear();
+  await assert.rejects(f.queue());
+  assert.equal((await f.tasks.read('t')).queued.key,queued.key);
+  const b={key:queued.key};
+  await assert.rejects(f.tasks.action('t','unqueue',b,{permitted:()=>false}));
+  const draft=await f.tasks.action('t','unqueue',b,f.session);
+  assert.equal(draft.text,f.data.text);
+  assert.deepEqual(f.pending.map(q=>q.id),['unrelated']);
+  assert.equal(f.calls.filter(m=>m==='thread/queue/add').length,1);
+});
+test('已完成的对话须先确认写入占用和轮次，桌面取走后不能假报撤回',async t=>{
+  const f=await desktopFixture(t);
+  f.last.status='completed';f.doc.external=false;f.doc.status='idle';
+  await assert.rejects(f.queue());
+  f.bridge.send=async()=>{throw Object.assign(Error('occupied'),{code:'THREAD_WRITER_BUSY',waitingForWriter:true});};
+  await assert.rejects(f.tasks.action('t','send',{text:'test'},f.session),/occupied/);
+  f.last.id='new-turn';await assert.rejects(f.queue());
+  f.last.id=f.data.turnId;
+  const {queued}=await f.queue();
+  f.pending.length=0;
+  await assert.rejects(f.tasks.action('t','unqueue',{key:queued.key},f.session),/未能撤回/);
+  assert.equal(f.tasks.queueInfo('t'),null);
+});
+test('桌面回执丢失时只按原标识核对，不重复发送，不把断线当作接收',async t=>{
+  const f=await desktopFixture(t);
+  const rpc=f.bridge.rpc;
+  let offline=false;
+  f.bridge.rpc=async(method,b)=>{
+    if(offline)throw Error('offline');
+    const out=await rpc(method,b);
+    if(method==='thread/queue/add')throw Error('timeout');
+    return out;
+  };
+  const {queued}=await f.queue();
+  const item=f.tasks.queued.get('t');
+  offline=true;await f.tasks.runQueue('t',item);
+  assert.equal(f.tasks.queueInfo('t').key,queued.key);
+  offline=false;f.pending.length=0;await f.tasks.runQueue('t',item);
+  assert.equal(f.tasks.queueInfo('t'),null);
+  assert.equal(f.calls.filter(m=>m==='thread/queue/add').length,1);
+  assert.equal(f.events.at(-1).queued,null);
+});
+test('桌面接续拒绝过期授权、插件、网页自己的活动轮次和未知结果重投',async t=>{
+  const f=await desktopFixture(t);
+  f.data.tools=['fake'];await assert.rejects(f.queue());delete f.data.tools;
+  f.bridge.active.set('t','pc-turn');await assert.rejects(f.queue());f.bridge.active.clear();
+  f.session.permitted=()=>false;await assert.rejects(f.queue());
+  let n=0;f.session.permitted=()=>++n===1;await assert.rejects(f.queue());
+  f.session.permitted=()=>true;
+  f.last.status='completed';f.doc.external=false;
+  f.bridge.send=async()=>{throw Object.assign(Error('busy'),{code:'THREAD_WRITER_BUSY',waitingForWriter:false});};
+  await assert.rejects(f.tasks.action('t','send',{text:'test'},f.session));
+  await assert.rejects(f.queue());
+  assert.ok(!f.calls.includes('thread/queue/add'));
 });

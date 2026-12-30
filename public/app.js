@@ -72,7 +72,7 @@ async function api(path, body) {
     if(e.status)throw e;
     throw Error(post?'尚未确认操作结果，请先核对进度，避免重复提交。':'暂时无法连接电脑，正在重试。');
   }finally{clearTimeout(timer);}
-  if(!res.ok)throw Object.assign(Error(data.error||'请求失败'),{status:res.status,code:data.code});
+  if(!res.ok)throw Object.assign(Error(data.error||'请求失败'),{status:res.status,code:data.code,canHandoff:data.canHandoff===true});
   return data;
 }
 function toast(msg){
@@ -136,7 +136,8 @@ function writerControls(busy,running){
   $('writerHint').textContent=running?'任务仍在运行，请等待结束。草稿已保留。':
     resume?'继续任务时遇到写入冲突。可在另一端结束后重试，或分叉到新对话。':
     conflict.separate?'上条消息未送达，输入框中的新草稿已另外保留。':
-    '草稿已保留。请在另一端切出该对话，稍后重试。也可分叉到新对话，确认后再发送。';
+    tools.get().length?'插件和草稿已保留。移除插件后可让电脑端接着处理纯文字。':
+    '草稿已保留。纯文字可以交给电脑端在原对话中处理。';
 }
 async function recoverAction(fork){
   const id=current,entry=writerConflicts.get(id),token=seq,revision=turnRevisions.get(current);
@@ -192,7 +193,7 @@ function controls(){
   $('promptInput').placeholder=running?(active.external?'写好下一条，等电脑完成后发送…':'给正在进行的任务补充指令…'):'给 Codex 发消息…';
   $('queuedNote').hidden=!queued;
   if(queued){
-    $('queueState').textContent=queued.reason||({waiting:'已排队 · 等待电脑完成本轮',writer:'已排队 · 等待桌面端释放对话',sending:'正在发送排队消息'})[queued.state]||'已排队';
+    $('queueState').textContent=queued.reason||({desktop:'已交给 Codex · 等待原对话处理',waiting:'已排队 · 等待电脑完成本轮',writer:'已排队 · 等待桌面端释放对话',sending:'正在发送排队消息'})[queued.state]||'已排队';
     $('queuePreview').textContent=queued.preview;
     $('unqueueBtn').disabled=busy||queued.state==='sending';
     $('unqueueBtn').textContent=queued.state==='held'?'取回草稿':'撤回';
@@ -751,7 +752,7 @@ async function runAction(id,action,deleted=false){
 function handleEvent(ev){
   if(ev.type==='queue'){
     patchRow(ev.id,{queued:ev.queued});
-    list();if(ev.id===current){controls();if(!ev.queued)setTimeout(()=>{if(current===ev.id)reconcile(true);},350);}
+    list();if(ev.id===current){controls();if(!ev.queued)for(const ms of [350,2400,6500])setTimeout(()=>{if(current===ev.id)reconcile(true);},ms);}
     return;
   }
   if(ev.type==='updated'){
@@ -825,12 +826,12 @@ async function followUp(conflict=null){
     (conflict?writerConflicts.get(id)===conflict&&!conflict.separate:active.status==='running'&&turnId===active.turnId);
   if(!valid())return;
   if(tools.get().length)return toast('本轮只能追加文字，请先移除已选插件。');
-  if(queue&&!await confirmAction('排队发送到原对话？','电脑本轮成功结束并释放对话后自动发送，最多等 1 小时。手机断网后仍会等待，可在发送前撤回。','确认排队'))return;
-  if(!valid()||text!==$('promptInput').value.trim())return;
+  if(queue&&!await confirmAction('发送到电脑端原对话？','沿用电脑原对话的模型、权限和审批设置。若任务正在运行，这条消息会接在本轮之后。请保持电脑端打开。关闭网页后仍会执行，开始前可以撤回。','确认发送'))return;
+  if(!valid()||text!==$('promptInput').value.trim()||tools.get().length)return;
   sending=true;controls();
   try{
-    const result=await api(pathOf(id)+(queue?'/queue':'/steer'),{turnId,text,...(queue?options():{})});
-    if(queue){writerConflicts.delete(id);patchRow(id,{queued:result.queued});}
+    const result=await api(pathOf(id)+(queue?'/queue':'/steer'),{turnId,text,...(queue?{native:true}:{})});
+    if(queue){writerConflicts.delete(id);patchRow(id,{queued:result.queued});list();}
     if(getDraft(id).text.trim()===text)setDraft(id,{text:'',attachments:[]});
     if(!queue){
       if(id===current){live=null;message('user',text);bottom();}
@@ -880,7 +881,12 @@ async function submit(e,retry){
   }catch(e){
     if(e.code==='THREAD_WRITER_BUSY')recoverWriter(request);
     if(request.failed){
-      if(active.status!=='running')state({status:'error'},'写入冲突');
+      if(current===id&&active.status!=='running')state({turnId:request.previousTurn,status:'idle'},'等待确认');
+      const conflict=writerConflicts.get(id);
+      if(e.canHandoff&&id===current&&conflict?.attempt===request&&!conflict.separate&&request.previousTurn&&!attachments.length){
+        sending=false;controls();
+        await followUp(conflict);
+      }
       setTimeout(()=>{if(current===id)reconcile(true);},600);
       return;
     }

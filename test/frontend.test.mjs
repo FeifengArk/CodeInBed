@@ -214,6 +214,7 @@ test('桌面任务可排队、取回原稿或立即分叉，不向原轮并发�
   p.api.unqueue=()=>({ok:true,text:'电脑完成后再继续'});
   await p.get('followBtn').onclick();
   assert.equal(p.calls.at(-1).body.turnId,'desktop');
+  assert.equal(p.calls.at(-1).body.native,true);
   assert.equal(p.get('queuedNote').hidden,false);
   assert.equal(p.get('promptInput').value,'');
   await p.get('unqueueBtn').onclick();
@@ -277,4 +278,26 @@ test('原对话写入锁尚未释放时可以选择排队，不自动发起第�
   await p.get('waitWriter').onclick();
   assert.equal(p.calls.at(-1).body.turnId,'previous');
   assert.equal(p.get('queuedNote').hidden,false);assert.equal(p.sends().length,1);
+});
+
+test('已完成对话被电脑占用时展示原对话权限说明，确认后只提交一次原生队列',async()=>{
+  for(const confirm of [false,true]){
+    const p=await writerPage();
+    p.rows.a.turnId='previous';await p.context.openThread('a',false);
+    p.api.send=()=>({...p.failure,canHandoff:true});
+    let shown=0;
+    p.api.confirm=(title,detail)=>{shown++;assert.match(detail,/权限/);return confirm;};
+    p.api.queue=()=>({ok:true,queued:{key:'key',state:'desktop',preview:'原对话接续'}});
+    p.write('原对话接续');await p.submit();
+    assert.equal(shown,1);assert.equal(p.sends().length,1);
+    const queued=p.calls.filter(c=>c.path.endsWith('/queue'));
+    assert.equal(queued.length,Number(confirm));
+    if(confirm){
+      assert.equal(queued[0].body.native,true);
+      assert.equal(queued[0].body.turnId,'previous');
+      assert.equal(p.get('writerRecovery').hidden,true);
+      assert.match(p.get('queueState').textContent,/已交给 Codex/);
+    }
+    assert.equal(p.get('promptInput').value,confirm?'':'原对话接续');
+  }
 });

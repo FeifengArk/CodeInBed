@@ -22,6 +22,7 @@ export class Tasks {
   archived=new Map();
   busy=new Set();
   queued=new Map();
+  writerConflicts=new Map();
   trashDrafts=new Map();
   projects=[root];
   projectDetails=[];
@@ -174,7 +175,40 @@ export class Tasks {
     if(!this.known.has(id))throw fail(404,'请刷新会话列表。');
     const doc=await this.bridge.read(id);
     this.observe(doc);
+    // A native submission belongs to Codex and can outlive this web service.
+    if(!doc.draft&&!this.queued.has(id)&&!this.busy.has(id)&&this.bridge.desktopQueue){
+      const list=await this.bridge.desktopQueue(id).catch(()=>[]);
+      if(!this.queued.has(id)&&!this.busy.has(id))this.recoverDesktop(id,list);
+    }
     return {...decorate(doc),queued:this.queueInfo(id)};
+  }
+  recoverDesktop(id,list){
+    const entry=list.find(q=>/^c0debedd-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(q.clientUserMessageId)
+      &&q.id&&q.input?.length===1&&q.input[0].type==='text'&&typeof q.input[0].text==='string');
+    if(!entry)return false;
+    this.trackDesktop(id,entry,entry.input[0].text);
+    return true;
+  }
+  trackDesktop(id,entry,text){
+    const item={key:entry.clientUserMessageId,nativeId:entry.id,text,state:'desktop',since:Date.now()};
+    this.queued.set(id,item);this.queueChanged(id);this.scheduleQueue(id,item,1200);
+  }
+  async watchDesktop(id,item){
+    item.checking=true;
+    try{
+      const list=await this.bridge.desktopQueue(id);
+      if(this.queued.get(id)!==item)return;
+      if(!list.some(q=>q.id===item.nativeId&&q.clientUserMessageId===item.key)){
+        this.invalidate();this.clearQueued(id,item);return;
+      }
+      if(Date.now()-item.since>30000&&!item.reason){
+        item.reason='仍在 Codex 队列中，请保持电脑端原对话打开';this.queueChanged(id);
+      }
+    }catch{ /* A failed poll says nothing about delivery. Never replay the message. */ }
+    finally{
+      item.checking=false;
+      if(this.queued.get(id)===item)this.scheduleQueue(id,item,Date.now()-item.since>60000?5000:1600);
+    }
   }
   queueInfo(id){
     const item=this.queued.get(id);
@@ -200,6 +234,7 @@ export class Tasks {
   async runQueue(id,item){
     const current=()=>this.queued.get(id)===item;
     if(!current()||item.state==='held'||item.state==='sending'||item.checking)return;
+    if(item.nativeId)return this.watchDesktop(id,item);
     const authorized=()=>current()&&item.permitted()&&item.expires>Date.now()&&!this.archived.has(id);
     const hold=reason=>{
       if(!current())return;
@@ -244,7 +279,15 @@ export class Tasks {
     const queued=this.queued.get(id);
     if(action==='unqueue'){
       if(!queued||queued.key!==b.key||queued.state==='sending')throw fail(409,'排队状态已改变，请刷新核对。');
-      this.clearQueued(id,queued);
+      if(queued.nativeId){
+        if(this.busy.has(id)||!session.permitted?.())throw fail(409,'请核对连接和排队状态。');
+        this.busy.add(id);
+        try{
+          const deleted=await this.bridge.withdrawDesktop(id,queued.nativeId);
+          this.clearQueued(id,queued);
+          if(!deleted)throw fail(409,'未能撤回，消息可能已开始处理。请先核对原对话。');
+        }finally{this.busy.delete(id);}
+      }else this.clearQueued(id,queued);
       return {ok:true,text:queued.text};
     }
     if(queued&&['send','resume','queue','archive','trash'].includes(action))throw fail(409,'请先处理这条对话中的排队消息。');
@@ -322,9 +365,27 @@ export class Tasks {
       const [model,effort]=this.selection(b);
       if(action==='queue'){
         if(typeof b.turnId!=='string'||!b.turnId||!session.permitted?.()||this.queued.size>=32)throw fail(409,'无法排队，请核对任务状态和连接。');
+        if(b.native===true){
+          if(b.tools?.length||this.bridge.active.has(id))throw fail(409,'当前任务不接受桌面排队，请核对任务和插件。');
+          const pending=await this.bridge.desktopQueue(id).catch(()=>{throw fail(409,'无法读取 Codex 原生队列，请检查电脑端 Codex 版本和连接。');});
+          if(this.recoverDesktop(id,pending))throw fail(409,'原对话已有一条手机消息等待处理，请勿重复发送。');
+        }
         const last=await this.bridge.latestTurn(id);
-        if(!last||last.id!==b.turnId||!session.permitted()||!['completed','inProgress','interrupted'].includes(last.status)||
-          (last.status==='interrupted'&&(last.completedAt!=null||last.durationMs!=null)))throw fail(409,'原任务已经变化，请核对后重新发送。');
+        if(!last||last.id!==b.turnId||!session.permitted())throw fail(409,'原任务已经变化，请核对后重新发送。');
+        const live=last.status==='inProgress'||(last.status==='interrupted'&&last.completedAt==null&&last.durationMs==null);
+        if(b.native===true){
+          const conflict=this.writerConflicts.get(id),known=this.known.get(id);
+          const blocked=conflict?.turnId===last.id&&conflict.until>Date.now();
+          const justFinished=last.status==='completed'&&known?.external&&known.turnId===last.id;
+          if(this.bridge.active.has(id)||(!live&&!blocked&&!justFinished))
+            throw fail(409,'原任务已变化，请刷新后在原对话发送。');
+          const key='c0debedd'+randomUUID().slice(8);
+          const entry=await this.bridge.enqueueDesktop(id,b.text.trim(),key);
+          this.writerConflicts.delete(id);
+          this.trackDesktop(id,entry,b.text.trim());
+          return {ok:true,queued:this.queueInfo(id)};
+        }
+        if(!live&&last.status!=='completed')throw fail(409,'原任务已经变化，请核对后重新发送。');
         const item={key:randomUUID(),turnId:last.id,text:b.text.trim(),model,effort,expires:Date.now()+3600000,
           state:'waiting',scope:session.scope,permitted:session.permitted};
         this.queued.set(id,item);this.queueChanged(id);this.scheduleQueue(id,item,1800);
@@ -343,7 +404,15 @@ export class Tasks {
           inputs.push(tool.input);
         }
       }
-      const state=await this.bridge.send(id,b.text.trim(),model,effort,inputs);
+      let state;
+      const previousTurn=this.known.get(id)?.turnId;
+      this.writerConflicts.delete(id);
+      try{state=await this.bridge.send(id,b.text.trim(),model,effort,inputs);}
+      catch(e){
+        if(e.code==='THREAD_WRITER_BUSY'&&e.waitingForWriter===true)
+          this.writerConflicts.set(id,{turnId:previousTurn,until:Date.now()+300000});
+        throw e;
+      }
       if(!state.turnId||meta.get(id)?.completedTurn!==state.turnId)await mark(id,{paused:false,unread:false,autoUnread:false});
       return {ok:true,...state,paused:false};
     }finally{this.busy.delete(id);this.invalidate();}

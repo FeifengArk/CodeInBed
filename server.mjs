@@ -21,7 +21,7 @@ let listener,warning='',changing=false;
 const address=host=>host?'http://'+host+':'+listener.port+'/':'';
 const localUrl=()=> 'http://'+local+':'+listener.port+'/';
 const count=()=>bridge.active.size+bridge.starting.size+tasks.busy.size+creating+
-  [...tasks.queued.values()].filter(item=>item.state!=='held').length;
+  [...tasks.queued.values()].filter(item=>!item.nativeId&&item.state!=='held').length;
 function kick(mode){
   tasks.revokeQueue(mode);
   for(const res of streams){
@@ -270,7 +270,7 @@ function handle(req,res){
   route(req,res).catch(e=>{
     if(res.headersSent)return res.end();
     const msg=displayText(e.message||'Codex 暂时不可用',550);
-    json(res,e.statusCode||502,{code:e.code==='THREAD_WRITER_BUSY'?e.code:undefined,error:e.code==='ENOENT'?'服务文件尚未就绪。':msg});
+    json(res,e.statusCode||502,{code:e.code==='THREAD_WRITER_BUSY'?e.code:undefined,canHandoff:e.code==='THREAD_WRITER_BUSY'&&e.waitingForWriter===true,error:e.code==='ENOENT'?'服务文件尚未就绪。':msg});
   });
 }
 function close(){

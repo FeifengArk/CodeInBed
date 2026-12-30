@@ -1,6 +1,6 @@
 {
   "name": "codeinbed",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Use Codex on your Windows PC from a phone browser over a trusted LAN or an optional Tailscale private network. An independent companion for Cockpit Tools users.",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
