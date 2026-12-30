@@ -20,7 +20,7 @@ test('独立服务可在端口冲突后切换地址并保存设置',{timeout:150
   let svc,base;
   try{
    await mkdir(path.join(dir,'.runtime'));
-   for(const file of ['server.mjs','network.mjs','access.mjs','tasks.mjs','bridge.mjs','activity.mjs','codex-path.mjs','DISCLAIMER.md'])await copyFile(path.join(project,file),path.join(dir,file));
+   for(const file of ['server.mjs','updates.mjs','network.mjs','access.mjs','tasks.mjs','bridge.mjs','activity.mjs','codex-path.mjs','DISCLAIMER.md'])await copyFile(path.join(project,file),path.join(dir,file));
    await writeFile(path.join(dir,'.runtime','settings.json'),JSON.stringify({preferredPort:taken}));
    svc=spawn(process.execPath,['server.mjs','--local'],{cwd:dir,windowsHide:true,stdio:['ignore','ignore','inherit']});
    let actual;
@@ -30,13 +30,15 @@ test('独立服务可在端口冲突后切换地址并保存设置',{timeout:150
    assert(actual&&actual!==taken);
    base='http://127.0.0.1:'+actual;
    const st=await (await fetch(base+'/api/local/status')).json();
-   assert.equal(st.pid,svc.pid);assert.equal(st.lan,false);
+   assert.equal(st.pid,svc.pid);assert.equal(st.lan,false);assert.equal(st.networks.localOnly,true);
    const notice=await fetch(base+'/disclaimer');
    assert.equal(notice.status,200);
    assert.match(notice.headers.get('content-type'),/^text\/plain/);
    assert.equal(await notice.text(),await readFile(path.join(project,'DISCLAIMER.md'),'utf8'));
    assert.equal((await fetch(base+'/.runtime/settings.json')).status,404);
    const opts=data=>({method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':st.csrf},body:JSON.stringify(data)});
+   assert.equal((await fetch(base+'/api/local/network',opts({mode:'remote',address:'100.100.0.1'}))).status,409);
+   assert.equal((await fetch(base+'/api/local/network',opts({mode:'lan',address:'192.168.0.4'}))).status,409);
    const refused=await fetch(base+'/api/local/settings',opts({preferredPort:taken,autoPort:false}));
    assert.equal(refused.status,409);
    hold.close();await once(hold,'close');

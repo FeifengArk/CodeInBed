@@ -34,6 +34,9 @@ const drafts=new Map(), recent=new Map(), collapsed=new Set();
 const turnRevisions=new Map();
 let queuedLink='';
 const pickedByThread=new Map();
+// A turn can fail after its HTTP request has succeeded, including in a background thread.
+const attempts=new Map(),writerConflicts=new Map();
+const continueText='请从上次中断处继续完成原任务。先核对已有进度，避免重复执行已完成的操作。';
 const syncModel=picker($('modelSelect'),'模型',{width:282});
 const syncEffort=picker($('effortSelect'),'推理强度',{width:244,titles:{none:'不额外推理',minimal:'侧重快速响应',low:'适合简单任务',medium:'平衡速度和深入程度',high:'适合复杂问题',xhigh:'深入分析并核查细节',max:'为复杂任务留出更多时间',ultra:'适合长时间的复杂任务',persistent:'持续处理需要多轮跟进的任务'}});
 const tools=toolChooser({getDir:()=>directory,load:api,toast});
@@ -49,7 +52,7 @@ async function api(path, body) {
   const res=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
   if(res.status===401){location.reload();throw Error('请重新配对');}
   const data=await res.json();
-  if(!res.ok)throw Object.assign(Error(data.error||'请求失败'),{status:res.status});
+  if(!res.ok)throw Object.assign(Error(data.error||'请求失败'),{status:res.status,code:data.code});
   return data;
 }
 function toast(msg){
@@ -72,6 +75,87 @@ function drawer(open){
 function resize(){
   const input=$('promptInput');input.style.height='auto';input.style.height=Math.min(input.scrollHeight,175)+'px';controls();
 }
+function getDraft(id){
+  return id===current?{text:$('promptInput').value,attachments:tools.get()}:
+    {text:drafts.get(id)||'',attachments:pickedByThread.get(id)||[]};
+}
+function setDraft(id,{text,attachments}){
+  drafts.set(id,text);pickedByThread.set(id,attachments);
+  if(id===current){$('promptInput').value=text;tools.set(attachments);resize();}
+}
+function beginAttempt(id,action,draft,pending){
+  const previousTurn=(id===current?active:threads.find(row=>row.id===id))?.turnId;
+  const attempt={id,action,...draft,pending,turnId:null,previousTurn};
+  attempts.set(id,attempt);
+  return attempt;
+}
+function recoverWriter(attempt){
+  if(!attempt||attempt.failed)return;
+  attempt.failed=true;
+  const {id,action}=attempt;
+  attempt.pending?.remove();attempt.pending=null;
+  if(attempts.get(id)===attempt)attempts.delete(id);
+  const latest=getDraft(id);
+  // Preserve anything typed after the acknowledgement, including a different plugin selection.
+  const separate=action==='resume'||attempt.keepDraft||!!latest.text||
+    latest.attachments.some(tool=>!attempt.attachments.some(t=>t.id===tool.id));
+  writerConflicts.set(id,{attempt,separate});
+  if(!separate)setDraft(id,attempt);
+  if(id===current){$('emptyState').hidden=!!$('messages').childElementCount;controls();}
+}
+function writerControls(busy,running){
+  const conflict=writerConflicts.get(current);
+  $('writerRecovery').hidden=!conflict||loading;
+  if(!conflict)return;
+  const resume=conflict.attempt.action==='resume';
+  const unavailable=busy||running||!ready;
+  $('retryOriginal').disabled=unavailable||(!conflict.separate&&!$('promptInput').value.trim());
+  $('forkContinue').disabled=unavailable||!!active.draft;
+  $('writerHint').textContent=running?'任务仍在运行，请等待结束。草稿已保留。':
+    resume?'继续任务时遇到写入冲突。可在另一端结束后重试，或分叉到新对话。':
+    conflict.separate?'上条消息未送达，输入框中的新草稿已另外保留。':
+    '草稿已保留。请在另一端切出该对话，稍后重试。也可分叉到新对话，确认后再发送。';
+}
+async function recoverAction(fork){
+  const id=current,entry=writerConflicts.get(id),token=seq,revision=turnRevisions.get(current);
+  if(!entry||!ready||sending||acting||creating||loading||active.status==='running')return;
+  const unchanged=()=>current===id&&seq===token&&writerConflicts.get(id)===entry&&
+    active.status!=='running'&&turnRevisions.get(id)===revision&&!queuedLink;
+  acting=true;controls();
+  try{
+    const doc=await api(pathOf(id));
+    if(!unchanged())return;
+    if(doc.status==='running'||doc.external){
+      patchRow(id,doc);state(doc);list();toast('原对话仍在工作，草稿已保留');return;
+    }
+    const draft=getDraft(id),resume=entry.attempt.action==='resume';
+    const payload=entry.separate?{text:entry.attempt.text,attachments:entry.attempt.attachments}:draft;
+    if(fork){
+      const carry=resume?{text:draft.text||continueText,attachments:draft.attachments}:payload;
+      const branch=await api(pathOf(id)+'/fork',{});
+      let reusable=carry.attachments;
+      if(reusable.length){
+        try{
+          const catalog=await api('/api/tools?cwd='+encodeURIComponent(branch.cwd));
+          reusable=reusable.map(tool=>catalog.tools.find(t=>t.id===tool.id)).filter(Boolean);
+        }catch{if(pathKey(branch.cwd)!==pathKey(doc.cwd))reusable=[];}
+      }
+      setDraft(branch.id,{text:carry.text,attachments:reusable});
+      acceptDoc(branch);
+      toast(reusable.length===carry.attachments.length?'草稿已复制到分叉，请确认后发送':'草稿已复制，部分插件不可用，请核对后发送');
+      return;
+    }
+    if(!payload.text.trim())return;
+    const preview=payload.text.length>155?payload.text.slice(0,155)+'…':payload.text;
+    const ok=await confirmAction('重试原对话？',preview,'确认发送');
+    if(!ok||!unchanged()||queuedLink)return;
+    if(resume&&(doc.paused||doc.status==='interrupted')){
+      acting=false;return await runAction(id,'resume');
+    }
+    acting=false;return await submit(null,{...payload,keepDraft:entry.separate});
+  }catch(e){toast(e.message);}
+  finally{acting=false;controls();}
+}
 function controls(){
   const busy=loading||sending||creating||acting;
   const running=active.status==='running';
@@ -91,6 +175,7 @@ function controls(){
   $('resumeBtn').hidden=!current||!active.paused||running;
   $('resumeBtn').disabled=busy;
   $('promptInput').readOnly=sending||creating;
+  writerControls(busy,running);
   if(queuedLink&&!busy&&ready){queuedLink='';queueMicrotask(openLink);}
 }
 function state(patch={},text){
@@ -541,6 +626,7 @@ function menu(id,deleted=false,anchor=$('chatMore')){
 }
 async function runAction(id,action,deleted=false){
   if(!id||acting||sending||creating)return;
+  if(action==='resume'&&(id===current?active:threads.find(t=>t.id===id))?.status==='running')return;
   if(action==='link')return copyTaskLink(id);
   const selectedTurn=(id===current?active:threads.find(t=>t.id===id))?.turnId;
   if(action==='pause'&&!await confirmAction('暂停这轮任务？','继续时，Codex 会根据对话记录接着处理。已执行的修改会保留。','暂停任务'))return;
@@ -556,8 +642,14 @@ async function runAction(id,action,deleted=false){
   }
   if(op==='pause'){if(!selectedTurn)return toast('任务状态已变化');body.turnId=selectedTurn;}
   const token=turnRevisions.get(id);acting=true;controls();
+  const request=action==='resume'?beginAttempt(id,'resume',{text:continueText,attachments:[]}):null;
   try{
     const result=await api(pathOf(id)+'/'+op,body);
+    if(request){
+      if(request.failed)return;
+      request.turnId=result.turnId||request.turnId;
+      if(writerConflicts.get(id)?.attempt.action==='resume')writerConflicts.delete(id);
+    }
     if(action==='fork'){acceptDoc(result);toast('已创建分叉对话');}
     else if(action==='trash'||action==='archive'||action==='restore'){
       if(deleted){
@@ -595,7 +687,11 @@ async function runAction(id,action,deleted=false){
       list();toast(action==='pause'?(result.paused===false?'任务状态已更新':'已请求暂停，继续时会根据对话记录接着处理'):'已请求继续');
     }
     setTimeout(refresh,1400);
-  }catch(e){toast(e.message);}
+  }catch(e){
+    if(request&&e.code==='THREAD_WRITER_BUSY')recoverWriter(request);
+    if(request&&attempts.get(id)===request&&e.status)attempts.delete(id);
+    if(!request?.failed||id!==current)toast(e.message);
+  }
   finally{acting=false;controls();}
 }
 function handleEvent(ev){
@@ -612,8 +708,15 @@ function handleEvent(ev){
   if(ev.type==='library'){setTimeout(()=>{refresh();loadTrash();},350);return;}
   const row=threads.find(t=>t.id===ev.id);
   const r=ev.id===current?active:row;
+  const attempt=attempts.get(ev.id);
+  if(attempt&&!attempt.turnId&&ev.turnId&&ev.turnId===attempt.previousTurn)return;
+  const sameAttempt=attempt&&(!ev.turnId||!attempt.turnId||ev.turnId===attempt.turnId);
+  const conflict=ev.type==='error'&&ev.code==='THREAD_WRITER_BUSY';
+  if(sameAttempt&&conflict)recoverWriter(attempt);
   if(!r)return;
-  if(ev.turnId&&r.turnId&&ev.turnId!==r.turnId&&ev.type!=='status')return;
+  if(ev.turnId&&r.turnId&&ev.turnId!==r.turnId&&ev.type!=='status'&&!sameAttempt)return;
+  if(sameAttempt&&ev.type==='status'&&ev.turnId)attempt.turnId=ev.turnId;
+  if(sameAttempt&&ev.type==='done')attempts.delete(ev.id);
   const terminal=ev.type==='done'||ev.type==='error';
   const status=ev.status||(ev.type==='error'?'error':terminal?'idle':'running');
   const patch={status,turnId:ev.turnId||r.turnId,external:!!ev.external,stoppable:status==='running'&&(ev.stoppable??r.stoppable)===true};
@@ -640,7 +743,7 @@ function handleEvent(ev){
   else if(ev.type==='status')state(patch,ev.text);
   else if(terminal){
     if(live)format(live,live.textContent);live=null;
-    if(ev.type==='error'&&ev.text)message('status',ev.text);
+    if(ev.type==='error'&&ev.text&&!(conflict&&writerConflicts.has(ev.id)))message('status',ev.text);
     state(patch);setTimeout(refresh,1300);
     if(ev.type==='done'){
       if(ev.status==='idle'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
@@ -652,17 +755,25 @@ function handleEvent(ev){
   }
   if(follow)bottom();
 }
-async function submit(e){
-  e.preventDefault();if($('sendBtn').disabled||sending||creating)return;
-  const text=$('promptInput').value.trim(),attachments=tools.get(),opts=options();
+async function submit(e,retry){
+  e?.preventDefault();
+  if(!ready||loading||acting||sending||creating||active.status==='running'||(!retry&&$('sendBtn').disabled))return;
+  const source=retry||getDraft(current);
+  const text=source.text.trim(),attachments=source.attachments,opts=options();
+  if(!text)return;
   if(!current&&!await createChat(directory,true))return;
   const id=current,token=++version;
   sending=true;stopReadyAt=Date.now()+750;lastSignal=Date.now();
   live=null;const pending=message('user',text,attachments.map(t=>t.label)).parentElement;pending.classList.add('new-message');
-  $('promptInput').value='';drafts.delete(id);resize();state({turnId:null,status:'idle',stoppable:false},'发送中…');bottom();
+  const request=beginAttempt(id,'send',source,pending);
+  if(!request.keepDraft){$('promptInput').value='';drafts.delete(id);}
+  resize();state({turnId:null,status:'idle',stoppable:false},'发送中…');bottom();
   try{
     const sent=await api(pathOf(id)+'/send',{text,...opts,tools:attachments.map(t=>t.id)});
-    tools.clear();pickedByThread.delete(id);
+    if(request.failed)return;
+    request.turnId=sent.turnId||request.turnId;
+    if(!request.keepDraft){tools.clear();pickedByThread.delete(id);}
+    if(retry||!writerConflicts.get(id)?.separate)writerConflicts.delete(id);
     const patch={draft:false,paused:false,updatedAt:Math.floor(Date.now()/1000)};
     if(active.draft||active.title==='新对话'){patch.title=text.slice(0,55);$('chatTitle').textContent=patch.title;}
     if(token===version)Object.assign(patch,{startedAt:sent.startedAt,turnId:sent.turnId,status:sent.status||'running',external:!!sent.external,stoppable:sent.stoppable===true});
@@ -670,8 +781,15 @@ async function submit(e){
     setTimeout(refresh,1400);
     setTimeout(()=>{if(current===id&&version===token)reconcile();},2000);
   }catch(e){
+    if(e.code==='THREAD_WRITER_BUSY')recoverWriter(request);
+    if(request.failed){
+      if(active.status!=='running')state({status:'error'},'写入冲突');
+      return;
+    }
+    if(e.status&&attempts.get(id)===request)attempts.delete(id);
     if(token===version){
-      pending.remove();$('promptInput').value=text;resize();state({status:'error'});$('emptyState').hidden=!$('messages').childElementCount;
+      pending.remove();if(!request.keepDraft)setDraft(id,request);
+      state({status:'error'});$('emptyState').hidden=!!$('messages').childElementCount;
       toast(e.message);if(!e.status)setTimeout(reconcile,1200);
     }else toast('发送连接中断，已收到任务状态，请勿重复发送');
   }finally{
@@ -750,6 +868,8 @@ $('modelSelect').onchange=()=>{save('model',$('modelSelect').value);efforts();sa
 $('effortSelect').onchange=()=>save('effort',$('effortSelect').value);
 $('promptInput').oninput=resize;
 $('composer').onsubmit=submit;
+$('retryOriginal').onclick=()=>recoverAction(false);
+$('forkContinue').onclick=()=>recoverAction(true);
 $('stopBtn').onclick=stop;
 $('promptInput').onkeydown=e=>{
   const mode=pref('enterMode')||'auto';

@@ -40,7 +40,7 @@
 <h1>躺下，也能写代码。</h1>
 <p class="lead" id="intro">用手机连接这台电脑，随时和 Codex 对话。</p>
 <ol id="pairSteps" hidden>
-<li>让手机和电脑连接同一个局域网。</li>
+<li id="networkStep">让手机和电脑连接同一个局域网。</li>
 <li id="scanHelp">用手机扫描二维码，即可自动配对。</li>
 <li id="pairHelp">手动访问网址时，再输入 8 位配对码。</li>
 </ol>
@@ -49,16 +49,38 @@
 </section>
 <section id="pairPanel" aria-labelledby="pairTitle">
 <div class="panelTop"><h2 id="pairTitle">手机配对</h2><span id="deviceStatus" role="status">正在连接</span></div>
+<div id="networkPanel" hidden>
+<div class="networkModes" role="group" aria-label="选择手机访问方式">
+<button type="button" id="lanTab" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8q10-8 20 0M5.5 12q6.5-5.5 13 0M9 16q3-2.5 6 0"/><circle cx="12" cy="19.5" r=".7"/></svg>局域网<span id="lanDot" hidden>开</span></button>
+<button type="button" id="remoteTab" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>远程访问<span id="remoteDot" hidden>开</span></button>
+</div>
+<div class="networkHeading">
+<label for="networkChoice" id="networkLabel">选择家庭网卡</label>
+<button type="button" id="detectNetwork"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M4.5 9a8 8 0 0 1 14-3l1.5 4M4 14l1.5 4a8 8 0 0 1-14-3"/></svg>重新检测</button>
+</div>
+<div class="networkRow">
+<select id="networkChoice" aria-describedby="networkHint"></select>
+<button type="button" id="applyNetwork">开启局域网</button>
+<button type="button" id="disableNetwork" hidden>关闭</button>
+</div>
+<p id="networkHint"></p>
+<p id="networkError" role="alert" hidden></p>
+<div id="tailscaleHelp" hidden>
+<strong>连接手机和电脑</strong>
+<p>在两台设备上安装 Tailscale，登录并加入同一个私网。保持连接后，点击「重新检测」。</p>
+<a href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">前往 Tailscale 官网下载 ↗</a>
+</div>
+</div>
 <div class="qrFrame" hidden><img id="qr" alt="手机访问二维码"></div>
 <div id="address" dir="ltr">正在获取局域网网址…</div>
-<div id="lanHelp" hidden>
-<p>如需连接手机，请先让手机和电脑连入同一个可信的家庭网络。</p>
+<details id="lanHelp" hidden>
+<summary>用终端配置局域网</summary>
 <ol>
-<li><span>右键桌面图标，选择「打开文件所在的位置」。在此目录打开终端，运行 <code id="lanCommand">node manage.mjs lan</code>。</span></li>
-<li><span>确认家庭网卡，点右上角「停止服务」。复制终端列出的对应网卡命令并运行。</span></li>
-<li><span>双击桌面上的 CodeInBed，再用手机扫码。</span></li>
+<li><span>在程序目录打开终端，运行 <code id="lanCommand">node manage.mjs lan</code>。</span></li>
+<li><span>确认可信的家庭网卡，运行终端列出的对应完整命令。</span></li>
+<li><span>回到本页，点击「重新检测」，再用手机扫码。</span></li>
 </ol>
-</div>
+</details>
 <div class="codeBox" hidden>
 <div class="codeHead"><span>配对码</span><span id="remaining"></span></div>
 <output id="pin" dir="ltr" aria-label="配对码">––––––––</output>
@@ -68,8 +90,8 @@
 </section>
 </main>
 <footer><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Zm-3 9 2 2 4-4"/></svg>
-<details><summary>手机配对后可查看对话并发起任务。HTTP 连接未加密，请仅在可信局域网使用。查看数据说明</summary>
-<p>CodeInBed v1.0 · 请只连接你有权操作的设备和项目。电脑保存设置、设备凭据摘要、任务状态和日志，浏览器保存配对 Cookie 和显示偏好。可在电脑设置中解除配对。</p>
+<details><summary>配对后手机可查看对话并发起任务。网页使用 HTTP，请仅在可信网络上连接。查看数据说明</summary>
+<p>CodeInBed v1.1 · 请只连接你有权操作的设备和项目。电脑保存设置、设备凭据摘要、任务状态和日志，浏览器保存配对 Cookie 和显示偏好。可在电脑设置中解除配对。</p>
 <p>CodeInBed 不向项目维护者发送对话。Codex 与插件按各自配置处理请求，消息、代码和输出可能发送至外部服务，包括境外服务。请先确认授权和服务可用地区，避免提交他人隐私、密钥或保密资料。</p>
 </details><a href="/disclaimer" target="_blank" rel="noopener noreferrer">免责声明</a></footer>
 </div>

@@ -1,12 +1,13 @@
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
+import {getUpdates} from './updates.mjs';
 import {Bridge} from './bridge.mjs';
 import {cleanPath,detectCodex} from './codex-path.mjs';
 import {displayText} from './activity.mjs';
 import {Tasks} from './tasks.mjs';
-import {root,ip,local,lan,sameSubnet,allocate,retire,publish,validateSettings,settings,save,fail as err} from './network.mjs';
-import {authorized,renew,forget,changeTrust,pairing,decide,pairAction,requests} from './access.mjs';
+import {root,ip,local,remoteIp,permits,networks,plannedNetwork,commitNetwork,suspendNetwork,allocate,retire,publish,validateSettings,settings,save,fail as err} from './network.mjs';
+import {authorized,renew,forget,resetMode,changeTrust,pairing,decide,pairAction,requests} from './access.mjs';
 
 const initialCli=await detectCodex(settings.codexPath).catch(error=>({ok:false,error:error.message}));
 let bridge=new Bridge(initialCli),switching=false,creating=0;
@@ -17,14 +18,19 @@ function cliInfo(cli){
 const csrf=randomBytes(24).toString('hex');
 const streams=new Set();
 let listener,warning='',changing=false;
-const address=()=> lan?'http://'+ip+':'+listener.port+'/':'';
+const address=host=>host?'http://'+host+':'+listener.port+'/':'';
 const localUrl=()=> 'http://'+local+':'+listener.port+'/';
 const count=()=>bridge.active.size+bridge.starting.size+tasks.busy.size+creating;
-function kick(){
-  for(const res of streams)if(res.socket?.remoteAddress!==local)res.end();
+function kick(mode){
+  for(const res of streams){
+    const host=res.socket?.localAddress;
+    if(host!==local&&(!mode||host===(mode==='remote'?remoteIp:ip)))res.end();
+  }
 }
 const files = new Map([['/', ['index.html','text/html']], ['/app.js',['app.js','text/javascript']], ['/style.css',['style.css','text/css']]]);
 const localFiles = new Map([['/connect',['connect.html','text/html']],['/connect.css',['connect.css','text/css']],['/connect.js',['connect.js','text/javascript']]]);
+localFiles.set('/updates.js',['updates.js','text/javascript']);
+localFiles.set('/updates.css',['updates.css','text/css']);
 files.set('/bedside.svg',['bedside.svg','image/svg+xml']);
 const headers = {
   'Cache-Control':'no-store',
@@ -41,8 +47,8 @@ function json(res, status, data) {
 }
 function allowed(req) {
   const remote = req.socket.remoteAddress;
-  if (remote !== local && !(lan && sameSubnet(ip,remote))) return false;
-  const hosts = req.socket.localAddress === local ? [local,'localhost'] : [ip];
+  if (!permits(req.socket.localAddress,remote)) return false;
+  const hosts = req.socket.localAddress === local ? [local,'localhost'] : [req.socket.localAddress];
   if (!hosts.some(host=> req.headers.host === host + ':' + req.socket.localPort)) return false;
   const origin = 'http://' + req.headers.host;
   if (req.headers.origin && req.headers.origin !== origin) return false;
@@ -77,14 +83,47 @@ function broadcast(event) {
 let tasks=new Tasks(bridge,broadcast);
 setInterval(()=>{
   for(const res of streams){
-    if(!authorized(res.req))res.end();
+    if(!allowed(res.req)||!authorized(res.req))res.end();
     else res.write(': online\n\n');
   }
 },15000).unref();
 function info(){
-  return {name:'codeinbed',version:2,pid:process.pid,lan,port:listener.port,address:address(),localUrl:localUrl(),
+  const net=networks(),host=net.lanIp||net.remoteIp;
+  return {name:'codeinbed',version:2,pid:process.pid,lan:!!host,networks:{...net,warning},port:listener.port,address:address(host),localUrl:localUrl(),
     bundledNode:process.execPath.toLowerCase()===path.join(root,'bin','node.exe').toLowerCase(),
     active:count(),csrf,settings,warning,codex:cliInfo(bridge.cli)};
+}
+function notifyPort(){
+  for(const stream of streams)stream.write('event: port\ndata: '+JSON.stringify({port:listener.port})+'\n\n');
+}
+function retireUnused(previous,next){
+  retire(previous.servers.filter(s=>!next.servers.includes(s)));
+}
+async function applyNetwork({mode,address:target}){
+  if(changing)throw err(409,'正在更改网络，请稍候。');
+  changing=true;
+  const previous=listener;
+  let next;
+  try{
+    const plan=plannedNetwork(mode,target);
+    next=await allocate(handle,{...settings,preferredPort:previous.port},previous,plan.hosts);
+    const oldHost=mode==='remote'?remoteIp:ip;
+    await commitNetwork(plan);
+    listener=next;
+    resetMode(mode);
+    if(oldHost&&oldHost!==target){
+      for(const stream of streams)if(stream.socket?.localAddress===oldHost)stream.end();
+    }
+    if(next!==previous){
+      if(next.port!==previous.port)notifyPort();
+      retireUnused(previous,next);
+    }
+    warning=await publish(listener.port);
+    return info();
+  }catch(e){
+    if(next&&next!==listener)retireUnused(next,previous);
+    throw e;
+  }finally{changing=false;}
 }
 async function applySettings(body){
   if(changing)throw err(409,'正在切换端口，请稍候。');
@@ -118,7 +157,7 @@ async function applySettings(body){
     await changeTrust(old,kick);
     if(previous!==next){
       warning=await publish(listener.port);
-      for(const stream of streams)stream.write('event: port\ndata: '+JSON.stringify({port:listener.port})+'\n\n');
+      notifyPort();
       setTimeout(()=>retire(previous.servers),1000).unref();
     }
     return info();
@@ -126,7 +165,7 @@ async function applySettings(body){
   finally{candidate?.close();switching=false;changing=false;}
 }
 async function route(req,res){
-  if(!allowed(req))throw err(403,'仅限本机或同一局域网直接访问。');
+  if(!allowed(req))throw err(403,'仅允许从本机、指定局域网或已启用的 Tailscale 私网直接访问。');
   const key=new URL(req.url,'http://localhost').pathname;
   const get=req.method==='GET',post=req.method==='POST';
   const onPC=req.socket.localAddress===local&&req.socket.remoteAddress===local;
@@ -140,14 +179,21 @@ async function route(req,res){
     const op=key.slice('/api/local/'.length);
     if(get&&op==='requests')return json(res,200,{requests:requests(),csrf});
     if(get&&op==='status')return json(res,200,info());
-    if(get&&op==='pairing')return json(res,200,{...info(),...await pairing(address())});
+    const params=new URL(req.url,'http://localhost').searchParams;
+    if(get&&op==='updates')return json(res,200,await getUpdates(params.get('check')==='1'));
+    if(get&&op==='pairing'){
+      const state=info(),mode=params.get('mode')==='remote'?'remote':'lan';
+      const host=mode==='remote'?state.networks.remoteIp:state.networks.lanIp;
+      return json(res,200,{...state,mode,...await pairing(address(host),mode)});
+    }
     if(post){
       const b=await body(req);
+      if(op==='network')return json(res,200,await applyNetwork(b));
       if(op==='codex-check')return json(res,200,cliInfo(await detectCodex(b.codexPath)));
       if(op==='settings')return json(res,200,await applySettings(b));
       if(op==='renew'){
-        if(!lan)throw err(409,'请连接家庭网络后重新启动。');
-        renew();return json(res,200,{ok:true});
+        if(!ip&&!remoteIp)throw err(409,'请先启用一种手机连接方式。');
+        renew(true,['lan','remote'].includes(b.mode)?b.mode:undefined);return json(res,200,{ok:true});
       }
       if(op==='forget'){await forget(kick);renew();return json(res,200,{ok:true});}
       if(op==='decide'){decide(b.id,b.allow===true);return json(res,200,{ok:true});}
@@ -172,7 +218,7 @@ async function route(req,res){
     const data=await readFile(path.join(root,'public',name));
     res.writeHead(200,{...headers,'Content-Type':type+'; charset=utf-8'});return res.end(data);
   }
-  if(get&&key==='/api/settings')return json(res,200,onPC?{...info(),onPC:true}:{onPC:false,port:listener.port,address:address(),csrf});
+  if(get&&key==='/api/settings')return json(res,200,onPC?{...info(),onPC:true}:{onPC:false,port:listener.port,address:address(req.socket.localAddress),csrf});
   if(get&&key==='/api/events'){
     if(streams.size>=30)throw err(429,'已连接的页面过多。');
     res.writeHead(200,{...headers,'Content-Type':'text/event-stream; charset=utf-8','Connection':'keep-alive','X-Accel-Buffering':'no'});
@@ -204,14 +250,29 @@ function handle(req,res){
   route(req,res).catch(e=>{
     if(res.headersSent)return res.end();
     const msg=displayText(e.message||'Codex 暂时不可用',550);
-    json(res,e.statusCode||502,{error:e.code==='ENOENT'?'服务文件尚未就绪。':msg});
+    json(res,e.statusCode||502,{code:e.code==='THREAD_WRITER_BUSY'?e.code:undefined,error:e.code==='ENOENT'?'服务文件尚未就绪。':msg});
   });
 }
 function close(){
   retire(listener.servers);bridge.close();process.exit(0);
 }
-listener=await allocate(handle,settings);
-warning=await publish(listener.port);
+// An offline or occupied optional adapter must never prevent local startup.
+let startupWarning='';
+try{listener=await allocate(handle,settings);}
+catch(error){
+  if(!ip&&!remoteIp)throw error;
+  if(remoteIp){
+    suspendNetwork('remote');
+    startupWarning='Tailscale 地址绑定失败，请在远程页签重新检查网卡和端口。';
+    try{listener=await allocate(handle,settings);}catch{}
+  }
+  if(!listener){
+    suspendNetwork('lan');
+    startupWarning+=' 局域网地址绑定失败，请重新选择网卡或端口。';
+    listener=await allocate(handle,settings);
+  }
+}
+warning=[startupWarning,await publish(listener.port)].filter(Boolean).join(' ');
 renew();
 process.on('SIGINT',close);
 process.on('SIGTERM',close);

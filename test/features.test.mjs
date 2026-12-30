@@ -230,3 +230,66 @@ test('CLI 自动发现 npm 安装，支持带空格的目录和包装脚本，�
   await writeFile(js,"console.log('not the CLI');");
   await assert.rejects(detectCodex(js),e=>e.statusCode===400);
 });
+
+test('旧对话短暂占用只重试恢复，不重放用户消息，结束时解除订阅',async()=>{
+  const b=new Bridge(),calls=[];
+  b.start=async()=>{};
+  b.rpc=async(op,p)=>{
+    calls.push(op);
+    assert.equal(p.threadId,'old');
+    if(op==='thread/turns/list')return {data:[{id:'done',status:'completed'}]};
+    if(op==='thread/resume'){
+      if(calls.length===2)throw Error('thread old already has an active writer');
+      return {thread:{id:'old',status:{type:'idle'}}};
+    }
+    if(op==='turn/start')return {turn:{status:'inProgress',id:'new'}};
+    if(op==='thread/unsubscribe')return {status:'unsubscribed'};
+    assert.fail(op);
+  };
+  assert.equal((await b.send('old','test')).turnId,'new');
+  b.notify('turn/completed',{threadId:'old',turn:{id:'new',status:'completed'}});
+  await b.releasing.get('old');
+  assert.deepEqual(calls,['thread/turns/list','thread/resume','thread/resume','turn/start','thread/unsubscribe']);
+  assert.equal(b.loaded.has('old'),false);
+  assert.equal(b.active.size,0);
+});
+test('旧对话持续占用返回可恢复的冲突，超时和写入冲突均不重复发起任务',async()=>{
+  for(const [target,reason] of [['thread/resume','thread abc already has an active writer'],['turn/start','thread already has an active or pending turn'],['turn/start','请求超时']]){
+    const b=new Bridge(),calls=[];
+    b.start=async()=>{};
+    b.rpc=async op=>{
+      calls.push(op);
+      if(op===target)throw Error(reason);
+      return op==='thread/turns/list'?{data:[]}:{};
+    };
+    await assert.rejects(b.send('abc','demo'),e=>reason==='请求超时'?e.message===reason:e.statusCode===409&&e.code==='THREAD_WRITER_BUSY');
+    assert.equal(calls.filter(c=>c==='turn/start').length,target==='turn/start'?1:0);
+    assert.equal(b.started.size+b.starting.size+b.earlyCompletions.size+b.active.size,0);
+    assert.ok(!calls.includes('thread/fork')&&!calls.includes('turn/interrupt'));
+  }
+});
+test('旧中断可再次请求写入，明确运行中和近期未结束的桌面任务仍受保护',async()=>{
+  for(const [status,age,allowed] of [['inProgress',900,false],['interrupted',15,false],['interrupted',900,true]]){
+    const b=new Bridge(),time=Math.floor(Date.now()/1000)-age;
+    b.start=async()=>{};
+    b.rpc=async op=>{
+      if(op==='thread/turns/list')return {data:[{id:'old',status,startedAt:time,completedAt:null}]};
+      if(op==='thread/read')return {thread:{status:{type:'notLoaded'},updatedAt:time}};
+      assert.ok(allowed);
+      if(op==='thread/resume')return {thread:{status:{type:'idle'}}};
+      if(op==='turn/start')return {turn:{status:'inProgress',id:'fresh'}};
+      assert.fail(op);
+    };
+    if(allowed)assert.equal((await b.send('t','new')).turnId,'fresh');
+    else await assert.rejects(b.send('t','new'),e=>e.code==='THREAD_WRITER_BUSY');
+  }
+});
+test('异步写入拒绝通知界面恢复草稿，已终止的轮次不再显示为运行中',async()=>{
+  const b=new Bridge(),events=[];
+  b.on('event',event=>events.push(event));
+  b.active.set('t','one');
+  b.notify('turn/completed',{threadId:'t',turn:{id:'one',status:'failed',error:{message:'thread t already has an active writer'}}});
+  assert.equal(events[0].code,'THREAD_WRITER_BUSY');
+  assert.equal(events.at(-1).type,'done');
+  assert.equal(b.state('t').status,'error');
+});

@@ -10,7 +10,7 @@ assert.equal(status.pid,pid,'服务已变化，请重新启动本目录的服务
 test('本机页面可加载，静态文件和配置文件隔离',async()=>{
   const home=await fetch(base+'/');
   assert.match(await home.text(),/CodeInBed/);
-  for(const file of ['controls.js','progress.js','insets.css','surface.css','settings.js']){
+  for(const file of ['controls.js','progress.js','insets.css','surface.css','settings.js','updates.js','updates.css']){
     assert.equal((await fetch(base+'/'+file)).status,200,file);
   }
   assert.equal((await fetch(base+'/.runtime/pair.txt')).status,404);
@@ -23,7 +23,7 @@ test('局域网未配对设备无法读取对话和管理接口',async t=>{
   const page=await fetch(url+'/');
   assert.match(await page.text(),/pairForm/);
   assert.equal((await fetch(url+'/insets.css')).status,200);
-  for(const path of ['/api/bootstrap','/api/threads','/api/tools','/api/events','/api/local/status','/api/local/codex-check','/connect']){
+  for(const path of ['/api/bootstrap','/api/threads','/api/tools','/api/events','/api/local/status','/api/local/codex-check','/api/local/updates','/api/local/network','/updates.js','/connect']){
     assert.equal((await fetch(url+path)).status,401,path);
   }
 });

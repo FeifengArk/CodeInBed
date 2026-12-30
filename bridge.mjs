@@ -15,8 +15,18 @@ const pinSection = section => /^(?:pinned|已置顶|置顶)$/i.test(section?.nam
 const threadScope = {sourceKinds:['cli','vscode','appServer'],modelProviders:[],currentAccountOnly:true,useStateDbOnly:true};
 const conflict = text => Object.assign(new Error(text),{statusCode:409});
 // A separate app-server sees desktop turns without a completion record as interrupted.
-function unfinished(turn) {
-  return turn?.status === 'inProgress' || (turn?.status === 'interrupted' && turn.completedAt == null && turn.startedAt != null);
+function unfinished(turn,updatedAt) {
+  if (turn?.status === 'inProgress') return true;
+  if (turn?.status !== 'interrupted' || turn.completedAt != null || turn.durationMs != null || turn.startedAt == null) return false;
+  // An abandoned rollout can have no terminal timestamp. Only resume, never
+  // archive, on the basis of age. Codex still has to grant the writer lock.
+  return !updatedAt || Math.max(updatedAt,turn.startedAt) > Date.now()/1000 - 300;
+}
+function writerBusy(error) {
+  return /already has an active (?:writer|(?:or pending )?turn)|another (?:active )?writer|(?:线程|对话).{0,60}(?:正在运行的写入|活跃的写入|写入者|不能同时发)/i.test(error?.message||'');
+}
+function busyError(){
+  return Object.assign(conflict('其他 Codex 客户端仍占用此对话。请等它结束后重试，或分叉继续。'),{code:'THREAD_WRITER_BUSY'});
 }
 function messages(turns) {
   const result = [];
@@ -46,6 +56,7 @@ export class Bridge extends EventEmitter {
   started = new Map();
   catalogs = new Map();
   loaded = new Set();
+  releasing = new Map();
   starting = new Set();
   drafts = new Map();
   latest = new Map();
@@ -74,7 +85,7 @@ export class Bridge extends EventEmitter {
       for (const req of this.pending.values()) req.reject(reason);
       this.pending.clear();
       for (const [id,turnId] of this.active) this.emit('event',{id,turnId,type:'error',status:'error',external:false,stoppable:false,text:reason.message});
-      this.active.clear(); this.loaded.clear(); this.drafts.clear(); this.latest.clear(); this.optimistic.clear();
+      this.active.clear(); this.loaded.clear(); this.releasing.clear(); this.drafts.clear(); this.latest.clear(); this.optimistic.clear();
       this.earlyCompletions.clear(); this.probing.clear();this.started.clear();this.steps.threads.clear();this.catalogs.clear();
     };
     p.once('error',quit); p.once('exit',quit); p.stdin.once('error',quit);
@@ -89,7 +100,7 @@ export class Bridge extends EventEmitter {
         if (waiting) msg.error ? waiting.reject(new Error(clean(msg.error.message))) : waiting.resolve(msg.result);
       }
     });
-    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.0.0'},capabilities:{experimentalApi:true,requestAttestation:false}})
+    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.1.0'},capabilities:{experimentalApi:true,requestAttestation:false}})
       .then(() => this.write({method:'initialized'})).catch(e => { if(this.child === p) this.close(); throw e; });
     return this.ready;
   }
@@ -130,6 +141,14 @@ export class Bridge extends EventEmitter {
     const external = thread?.status?.type === 'active';
     return {turnId:null,status:external ? 'running' : thread?.status?.type === 'systemError' ? 'error' : 'idle',external,stoppable:false};
   }
+  release(id) {
+    if (!this.loaded.delete(id)) return;
+    // Relinquish only our subscription. Never stop another client's turn.
+    const job=this.rpc('thread/unsubscribe',{threadId:id}).catch(()=>{}).finally(()=>{
+      if(this.releasing.get(id)===job)this.releasing.delete(id);
+    });
+    this.releasing.set(id,job);
+  }
   finish(id,turn) {
     if (this.active.has(id) && this.active.get(id) !== turn.id) return;
     if (this.latest.get(id)?.terminal && this.latest.get(id).turnId === turn.id) return;
@@ -139,7 +158,11 @@ export class Bridge extends EventEmitter {
     this.latest.set(id,{turnId:turn.id,status,external:false,terminal:true,updatedAt:Math.floor(Date.now()/1000),startedAt,durationMs:turn.durationMs??(startedAt?Math.max(0,Date.now()-startedAt*1000):null)});
     this.started.delete(id);this.steps.clear(id);
     const state = this.state(id);
-    if (status === 'error') this.emit('event',{id,type:'error',...state,text:clean(turn.error?.message) || '任务失败'});
+    this.release(id);
+    if (status === 'error') {
+      const busy=writerBusy(turn.error)?busyError():null;
+      this.emit('event',{id,type:'error',...state,code:busy?.code,text:busy?.message || clean(turn.error?.message) || '任务失败'});
+    }
     this.emit('event',{id,type:'done',...state});
   }
   notify(method,p) {
@@ -215,7 +238,7 @@ export class Bridge extends EventEmitter {
         try{
           const {data:[last]}=await this.rpc('thread/turns/list',{threadId:id,limit:1,sortDirection:'desc',itemsView:'notLoaded'});
           if(this.active.has(id)||this.starting.has(id)||prev!==this.latest.get(id))continue;
-          const external=unfinished(last);
+          const external=unfinished(last,t.updatedAt);
           if(prev?.terminal&&prev.turnId===last?.id&&external)continue;
           this.latest.set(id,{turnId:last?.id??null,status:external?'running':statusOf(last),external,
             updatedAt:t.updatedAt,checkedAt:Date.now(),startedAt:last?.startedAt,durationMs:last?.durationMs});
@@ -239,7 +262,7 @@ export class Bridge extends EventEmitter {
         const job = this.rpc('thread/turns/list',{threadId:id,limit:1,sortDirection:'desc',itemsView:'notLoaded'})
           .then(({data:[last]})=>{
             if (this.loaded.has(id) || this.active.has(id) || this.starting.has(id) || prev !== this.latest.get(id)) return;
-            const external = unfinished(last);
+            const external = unfinished(last,t.updatedAt);
             this.latest.set(id,{turnId:last?.id ?? null,status:external ? 'running' : statusOf(last),external,updatedAt:t.updatedAt,checkedAt:Date.now(),startedAt:last?.startedAt,durationMs:last?.durationMs});
           }).catch(()=>{}).finally(()=>this.probing.delete(id));
         this.probing.set(id,job);
@@ -344,7 +367,7 @@ export class Bridge extends EventEmitter {
     if (before && before === this.active.get(id) && before === last?.id && !unfinished(last) && thread.status?.type !== 'active') {
       this.finish(id,last);
     } else if (!this.active.has(id) && !this.starting.has(id) && prior === this.latest.get(id)) {
-      const external = thread.status?.type === 'active' || unfinished(last);
+      const external = thread.status?.type === 'active' || unfinished(last,thread.updatedAt);
       // Do not let a late history snapshot supersede a completion event.
       if (!(prior?.terminal && prior.turnId === last?.id && external)) {
         this.latest.set(id,{turnId:last?.id ?? null,status:external ? 'running' : statusOf(last),external,updatedAt:thread.updatedAt,startedAt:last?.startedAt,durationMs:last?.durationMs});
@@ -383,11 +406,19 @@ export class Bridge extends EventEmitter {
     this.drafts.set(doc.id,doc);
     return doc;
   }
-  async guardIdle(id) {
+  async guardIdle(id,forSend=false) {
+    await this.releasing.get(id);
     if (this.active.has(id) || this.starting.has(id)) throw conflict('该会话正在工作，请等待任务结束。');
     if (this.drafts.has(id)) return;
     const page = await this.rpc('thread/turns/list',{threadId:id,limit:1,sortDirection:'desc',itemsView:'notLoaded'});
-    if (unfinished(page.data[0])) throw conflict('桌面端可能仍在运行此会话，请等待完成或新建对话。');
+    const last=page.data[0];
+    let updatedAt;
+    if(forSend && last?.status==='interrupted' && unfinished(last)){
+      const {thread}=await this.rpc('thread/read',{threadId:id,includeTurns:false});
+      if(thread.status?.type==='active')throw busyError();
+      updatedAt=thread.updatedAt;
+    }
+    if (unfinished(last,updatedAt)) throw busyError();
     if (this.active.has(id) || this.starting.has(id)) throw conflict('该会话正在工作，请等待任务结束。');
   }
   async fork(id) {
@@ -423,7 +454,7 @@ export class Bridge extends EventEmitter {
   }
   async send(id,text,model,effort,tools=[]) {
     await this.start();
-    await this.guardIdle(id);
+    await this.guardIdle(id,true);
     if (this.active.has(id) || this.starting.has(id)) throw conflict('该会话正在工作，请等待任务结束。');
     this.starting.add(id);
     this.steps.clear(id);
@@ -432,8 +463,17 @@ export class Bridge extends EventEmitter {
     this.earlyCompletions.set(id,new Map());
     try {
       if (!this.loaded.has(id)) {
-        await this.rpc('thread/resume',{threadId:id,excludeTurns:true,model:model || undefined,...policy});
+        const resume=()=>this.rpc('thread/resume',{threadId:id,excludeTurns:true,model:model || undefined,...policy});
+        let response;
+        try{response=await resume();}
+        catch(error){
+          if(!writerBusy(error))throw error;
+          // Retry acquisition once after a handoff. Never replay turn/start.
+          await wait(450);
+          response=await resume();
+        }
         this.loaded.add(id);
+        if(response?.thread?.status?.type==='active')throw busyError();
       }
       const draft = this.drafts.get(id);
       const {turn} = await this.rpc('turn/start',{threadId:id,cwd:draft?.cwd,input:[{type:'text',text,text_elements:[]},...tools],model:model || undefined,effort:effort || undefined,summary:'auto',approvalPolicy:'on-request',sandboxPolicy});
@@ -446,6 +486,15 @@ export class Bridge extends EventEmitter {
         this.emit('event',{type:'status',id,...this.state(id)});
       }
       return this.state(id);
+    } catch(error) {
+      if(!this.active.has(id)){
+        this.started.delete(id);
+        if(writerBusy(error)||error.code==='THREAD_WRITER_BUSY'){
+          this.release(id);
+          throw busyError();
+        }
+      }
+      throw error;
     } finally { this.starting.delete(id); this.earlyCompletions.delete(id); }
   }
   async stop(id) {

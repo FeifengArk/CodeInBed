@@ -85,3 +85,73 @@ footer a{flex:none;text-decoration:underline;text-underline-offset:3px;color:#28
 .connectActions #settingsBtn:hover{background:#e1eee4}
 #netWarning{font-size:13px;color:#984f20;margin-top:10px}
 @media(max-width:500px){.connectActions{gap:5px}.connectActions #settingsBtn{padding:7px;font-size:13px}.connectActions button svg{display:none}.brand{gap:5px;font-size:16px}.brand svg{width:24px}}
+
+/* The controls remain in place while the QR code and network status refresh. */
+#networkPanel{margin-top:18px;text-align:left;min-width:0}
+.networkModes,.networkRow,.networkHeading{display:flex;align-items:center;gap:8px}
+.networkModes{background:#f1f5f1;border-radius:13px;padding:4px;gap:4px}
+.networkModes button{flex:1;min-width:0;gap:6px;min-height:38px;padding:7px 3px;color:#5f7168;font-size:14px;white-space:nowrap}
+.networkModes button[aria-pressed=true]{color:#195541;background:white;box-shadow:0 1px 4px #18433319;font-weight:600}
+.networkModes button[aria-pressed=false]:enabled:hover{background:#e3eee6}
+.networkModes span{font-size:11px;line-height:17px;min-width:17px;text-align:center;color:#216044;background:#dbeee1;border-radius:5px}
+.networkHeading{justify-content:space-between;margin:10px 0 4px;color:#496458;font-size:13px;font-weight:550}
+#detectNetwork{color:#316c56;font-size:12px;min-height:30px;gap:5px;padding:4px 7px;margin-right:-6px;font-weight:400}
+#detectNetwork svg{width:14px;height:14px}
+#detectNetwork:enabled:hover{background:#edf6ef}
+.networkRow{min-width:0;gap:7px}
+#networkChoice{flex:1;min-width:0;width:0;max-width:100%;height:42px;line-height:1.4;border:1px solid #d6e2d9;padding:0 8px;font:13px "Segoe UI","Microsoft YaHei",sans-serif;color:#284d3e;background:#fcfdfb;border-radius:11px;text-overflow:ellipsis;cursor:pointer}
+#networkChoice:focus-visible{outline:3px solid #83b8a6;outline-offset:2px}
+.networkRow button{min-height:42px;font-size:13px;font-weight:550;padding:7px 14px;flex:none}
+#applyNetwork{color:white;background:var(--green)}
+#applyNetwork:enabled:hover{background:#154d3d}
+#disableNetwork{background:#f1f5f1;color:#476054}
+#disableNetwork:enabled:hover{background:#f8ece6;color:#934a36}
+#networkHint,#networkError,#tailscaleHelp{font-size:13px;line-height:1.65;color:#64776d;margin-top:9px;overflow-wrap:anywhere}
+#networkError{color:#9b452a}
+#tailscaleHelp{padding:15px 16px;border-radius:15px;background:#f1f7f2;color:#385747}
+#tailscaleHelp strong{font-weight:600;font-size:14px}
+#tailscaleHelp p{margin:5px 0 8px}
+#tailscaleHelp a{display:inline-flex;justify-content:flex-start;color:#19654f;text-decoration:underline;text-underline-offset:3px}
+#deviceStatus[data-enabled=false]{color:#64736a;background:#f2f4f1}
+#deviceStatus[data-enabled=false]:before{background:#a5b0aa}
+#networkPanel:not([hidden])~#address{margin-top:6px}
+#networkPanel:not([hidden])+.qrFrame{margin-top:12px;width:clamp(146px,21vh,200px)}
+#networkPanel:not([hidden])~.codeBox{margin-top:12px;padding-block:10px 6px}
+#networkPanel:not([hidden])~.codeBox #pin{font-size:clamp(36px,min(4vw,6vh),54px);margin-top:0}
+#networkPanel:not([hidden])~#refreshPin{margin-top:5px;padding-block:8px}
+#lanHelp{border-top:1px solid #e9eee9;margin-top:14px;padding-top:12px;font-size:13px;color:#536d60}
+#lanHelp summary{cursor:pointer;min-height:25px}
+#lanHelp li{font-size:13px}
+#lanHelp code{overflow-wrap:anywhere}
+#pairSteps[hidden]~#enterChat{margin-top:24px}
+@media(min-width:851px) and (max-height:830px){
+  header{min-height:64px}
+  main{padding-block:6px}
+  #pairPanel{padding-block:19px 12px}
+  #networkPanel{margin-top:12px}
+  .networkHeading{margin-top:6px}
+  .networkModes button{min-height:34px}
+  #networkChoice,.networkRow button{height:38px;min-height:38px}
+  #networkHint{margin-top:6px;font-size:12px}
+  footer{min-height:48px;padding-block:9px}
+}
+@media(max-width:850px){
+  #networkPanel{margin-top:14px}
+  #networkChoice{font-size:14px}
+  #pairSteps[hidden]~#enterChat{margin-top:17px}
+  #networkPanel:not([hidden])+.qrFrame{width:clamp(150px,23vh,208px)}
+}
+@media(max-width:430px){
+  #pairPanel{padding-inline:16px}
+  .networkModes button{font-size:13px;gap:5px}
+  .networkModes svg{width:16px;height:16px}
+  .networkRow{flex-wrap:wrap}
+  #networkChoice{min-width:100%;width:100%;font-size:16px}
+  .networkRow button{flex:1}
+  #networkHint{font-size:12px}
+  #networkPanel:not([hidden])~.codeBox #pin{font-size:clamp(30px,10vw,43px)}
+}
+@media(max-width:360px){
+  .networkModes svg{display:none}
+  #pairPanel{padding-inline:13px}
+}

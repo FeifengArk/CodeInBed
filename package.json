@@ -1,7 +1,7 @@
 {
   "name": "codeinbed",
-  "version": "1.0.0",
-  "description": "Use Codex on your Windows PC from your phone’s browser over a trusted LAN. An independent companion for Cockpit Tools users. No mobile app required.",
+  "version": "1.1.0",
+  "description": "Use Codex on your Windows PC from a phone browser over a trusted LAN or an optional Tailscale private network. An independent companion for Cockpit Tools users.",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",

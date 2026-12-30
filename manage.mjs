@@ -22,9 +22,11 @@ async function status(){
   }catch{}
   return null;
 }
-async function post(info,op){
-  const r=await fetch(info.base+'/api/local/'+op,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-CSRF-Token':info.csrf},body:'{}'});
-  if(!r.ok)throw Error((await r.json()).error);
+async function post(info,op,data={}){
+  const r=await fetch(info.base+'/api/local/'+op,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-CSRF-Token':info.csrf},body:JSON.stringify(data)});
+  const result=await r.json();
+  if(!r.ok)throw Error(result.error);
+  return result;
 }
 async function run(){
   if(!['start','connect','stop','lan'].includes(mode))throw Error('用法：node manage.mjs start|connect|stop|lan');
@@ -37,14 +39,19 @@ async function run(){
       console.log('当前配置：'+(configuredIp||'仅本机'));
       console.log('仅在可信家庭网络上启用。手机连接使用未加密的 HTTP。');
       for(const n of choices)console.log(n.name+'  →  '+node+' manage.mjs lan '+n.address);
-      if(!choices.length)console.log('没有可用的私网 IPv4 网卡，需要子网掩码 255.255.255.0。');
-      return console.log('停止服务后运行上面的命令启用，或运行 '+node+' manage.mjs lan off 关闭。');
+      if(!choices.length)console.log('未找到可用的私网 IPv4 网卡。请连接可信家庭网络，或打开电脑配对页检查远程连接。');
+      return console.log('请在电脑配对页点击「开启局域网」，或运行上面的完整命令启用。运行 '+node+' manage.mjs lan off 关闭。');
     }
     if(process.argv.length!==4||(address!=='off'&&!choices.some(n=>n.address===address)))
       throw Error('请选择 '+node+' manage.mjs lan 列出的本机地址，或使用 off。');
-    if(await status())throw Error('请先停止本目录的服务，再修改手机连接地址。');
+    const running=await status();
+    if(running){
+      if(!running.networks)throw Error('旧版服务仍在运行。请先停止旧版并启动新版。');
+      const state=await post(running,'network',{mode:'lan',address:address==='off'?'':address});
+      return console.log((address==='off'?'局域网访问已关闭。':'局域网访问已启用。')+' 请查阅 '+state.localUrl+'connect');
+    }
     await save('lan.json',{address:address==='off'?'':address});
-    return console.log(address==='off'?'下次启动仅电脑可用。':'已保存，下次启动将使用 '+address+'。仅在可信家庭网络使用。');
+    return console.log(address==='off'?'下次启动将关闭局域网访问。':'已保存，下次启动将使用 '+address+'。仅在可信家庭网络使用。');
   }
   let info=await status();
   if(mode==='stop'){

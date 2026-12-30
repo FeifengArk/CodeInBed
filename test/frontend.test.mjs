@@ -67,3 +67,135 @@ test('手机扫码先移除地址栏中的配对码，再向电脑提交一次',
   });
   assert.deepEqual(events, ['/', ['/pair/mode', undefined], ['/pair', {code:'12345678'}], '/', 'reload']);
 });
+
+// Run the chat module against an in-memory DOM and a scripted HTTP/SSE transport.
+// No browser package or running Codex instance is required for these tests.
+async function writerPage() {
+  const source=(await readFile(new URL('../public/app.js',import.meta.url),'utf8'))
+    .replace(/^import .+$/gm,'').replace(/^start\(\);$/m,'');
+  const noop=()=>{};
+  class Element {
+    value='';style={};dataset={};childNodes=[];classList={add:noop,toggle:noop,contains:()=>false};
+    addEventListener(){} setAttribute(){} contains(){return false;} focus(){} animate(){}
+    get options(){return this.childNodes;}
+    get childElementCount(){return this.childNodes.length;}
+    add(n){this.append(n);}
+    prepend(...nodes){this.childNodes.unshift(...nodes);}
+    append(...nodes){for(const n of nodes){n.parentElement=this;this.childNodes.push(n);}}
+    replaceChildren(...nodes){this.childNodes=[];this.append(...nodes);}
+    remove(){const p=this.parentElement;if(p)p.childNodes=p.childNodes.filter(n=>n!==this);}
+  }
+  const nodes=new Map();
+  const get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
+  const document={getElementById:get,createElement:()=>new Element(),createTextNode:()=>new Element(),
+    createDocumentFragment:()=>new Element(),body:new Element(),addEventListener:noop,
+    querySelectorAll:()=>[],querySelector:()=>null,hasFocus:()=>true};
+  let chosen=[];
+  const plugin={label:'PDF',id:'a'.repeat(24)};
+  const chooser={set:v=>{chosen=[...v];},get:()=>[...chosen],clear:()=>{chosen=[];}};
+  const calls=[],rows={a:{id:'a',cwd:'D:/demo',status:'idle'},b:{id:'b',cwd:'D:/demo',status:'idle'}};
+  const failure={status:409,code:'THREAD_WRITER_BUSY',error:'正在被占用'};
+  const api={send:()=>failure,resume:()=>failure,confirm:()=>false};
+  const fetch=async(path,opts)=>{
+    const body=opts?.body&&JSON.parse(opts.body);
+    calls.push({path,body});
+    const [,,,id,action]=path.split('/');
+    const data=path.startsWith('/api/tools')?{tools:[plugin]}:action==='fork'?{...rows.a,id:'branch'}:
+      action?await api[action](body):rows[id];
+    return {ok:data.status!==409,status:data.status===409?409:200,json:async()=>({...data})};
+  };
+  const context={document,window:{addEventListener:noop},location:{hostname:'example.invalid',hash:''},
+    picker:()=>noop,toolChooser:()=>chooser,closeBox:noop,activityBar:noop,resetLog:noop,finishSteps:noop,
+    Option:class{constructor(label,value){this.label=label;this.value=value;}},
+    confirmAction:(...args)=>api.confirm(...args),setTimeout:noop,setInterval:noop,clearTimeout:noop,
+    matchMedia:()=>({matches:false}),fetch,rows};
+  runInNewContext(source+'\nready=true;current="a";directory=rows.a.cwd;threads=Object.values(rows).map(t=>({...t}));active={...rows.a};controls();',context);
+  const write=(value,attachments=[])=>{get('promptInput').value=value;chooser.set(attachments);context.resize();};
+  const submit=()=>context.submit({preventDefault:noop});
+  const event=(type,turnId='t',extra={})=>context.handleEvent({id:'a',type,turnId,status:'error',...extra});
+  return {api,get,rows,calls,plugin,write,submit,chooser,context,event,failure,
+    sends:()=>calls.filter(c=>c.path.endsWith('/send')||c.path.endsWith('/resume'))};
+}
+
+test('写入冲突保留原输入和插件，只有确认后才向原对话重发一次',async()=>{
+  const p=await writerPage();
+  p.write('  原始消息  ',[p.plugin]);await p.submit();
+  assert.equal(p.get('writerRecovery').hidden,false);
+  assert.equal(p.get('promptInput').value,'  原始消息  ');
+  assert.deepEqual(p.chooser.get(),[p.plugin]);
+  assert.equal(p.get('messages').childElementCount,0);
+  await p.get('retryOriginal').onclick();
+  assert.equal(p.sends().length,1);
+  p.api.confirm=()=>true;p.api.send=()=>({turnId:'second',status:'running',stoppable:true});
+  await p.get('retryOriginal').onclick();
+  assert.equal(p.sends().length,2);
+  assert.deepEqual(p.sends()[1].body.tools,[p.plugin.id]);
+  assert.equal(p.get('writerRecovery').hidden,true);
+  assert.equal(p.get('promptInput').value,'');
+});
+
+test('提交结果晚于冲突及结束事件时，原稿和工具不被清空，分叉不自动发送',async()=>{
+  const p=await writerPage();
+  p.api.send=()=>{
+    p.event('error','t',{code:p.failure.code});p.event('done');
+    return {turnId:'t',status:'error'};
+  };
+  p.write('保留我',[p.plugin,{id:'b'.repeat(24),label:'旧工具'}]);await p.submit();
+  assert.equal(p.get('writerRecovery').hidden,false);
+  assert.equal(p.get('promptInput').value,'保留我');
+  assert.equal(p.chooser.get().length,2);
+  await p.get('forkContinue').onclick();
+  assert.equal(p.get('promptInput').value,'保留我');
+  assert.deepEqual(p.chooser.get(),[p.plugin]);
+  assert.equal(p.sends().length,1);
+  assert.equal(p.get('writerRecovery').hidden,true);
+  await p.context.openThread('a');
+  assert.equal(p.chooser.get().length,2);
+  assert.equal(p.get('promptInput').value,'保留我');
+});
+
+test('后台异步冲突按对话、轮次隔离，不覆盖后写的草稿或自动重发',async()=>{
+  const p=await writerPage();
+  p.api.send=()=>({turnId:'t',status:'running',stoppable:true});
+  p.write('第一次',[p.plugin]);await p.submit();
+  p.write('下一条，暂时不要发');await p.context.openThread('b');
+  p.write('另一个对话');
+  p.event('error','older',{code:p.failure.code});
+  p.event('error','t',{code:p.failure.code});p.event('done');
+  assert.equal(p.get('promptInput').value,'另一个对话');
+  assert.equal(p.get('writerRecovery').hidden,true);
+  await p.context.openThread('a');
+  assert.equal(p.get('promptInput').value,'下一条，暂时不要发');
+  assert.equal(p.get('writerRecovery').hidden,false);
+  await p.get('forkContinue').onclick();
+  assert.equal(p.get('promptInput').value,'第一次');
+  assert.deepEqual(p.chooser.get(),[p.plugin]);
+  await p.context.openThread('a');
+  assert.equal(p.get('promptInput').value,'下一条，暂时不要发');
+  assert.equal(p.sends().length,1);
+});
+
+test('暂停续做遇到冲突时不挪用输入框内容；检测到活跃任务时禁止重试和分叉',async()=>{
+  const p=await writerPage();
+  p.write('我的备注',[p.plugin]);await p.context.runAction('a','resume');
+  assert.equal(p.get('writerRecovery').hidden,false);
+  p.rows.a.status='running';p.rows.a.external=true;p.api.confirm=()=>true;
+  await p.get('retryOriginal').onclick();await p.get('forkContinue').onclick();
+  assert.equal(p.get('retryOriginal').disabled,true);
+  assert.equal(p.get('promptInput').value,'我的备注');
+  assert.deepEqual(p.chooser.get(),[p.plugin]);
+  assert.equal(p.sends().length,1);
+  assert.ok(!p.calls.some(c=>c.path.endsWith('/fork')));
+});
+
+test('普通 409 和过时的错误事件都不触发写入冲突恢复',async()=>{
+  const p=await writerPage();
+  p.api.send=()=>({status:409,error:'请先结束当前任务'});
+  p.write('原文',[p.plugin]);await p.submit();
+  assert.equal(p.get('writerRecovery').hidden,true);
+  assert.equal(p.get('promptInput').value,'原文');
+  p.api.send=()=>({turnId:'current',status:'running'});await p.submit();
+  p.event('error','old',{code:p.failure.code});
+  assert.equal(p.get('writerRecovery').hidden,true);
+  assert.equal(p.get('promptInput').value,'');
+});

@@ -20,6 +20,7 @@
   "network-port.ps1",
   "server.mjs",
   "tasks.mjs",
+  "updates.mjs",
   "bedside.ico",
   "启动CodeInBed.cmd",
   "停止CodeInBed.cmd",
@@ -40,6 +41,8 @@
   "public/settings.js",
   "public/style.css",
   "public/surface.css",
+  "public/updates.css",
+  "public/updates.js",
   "scripts/package-source.ps1",
   "scripts/package-windows.ps1",
   "scripts/DesktopShortcut.cs",
@@ -54,5 +57,6 @@
   "test/local.live.mjs",
   "test/port-switch.test.mjs",
   "test/release.test.mjs",
+  "test/updates.test.mjs",
   "test/windows-package.ps1"
 ]

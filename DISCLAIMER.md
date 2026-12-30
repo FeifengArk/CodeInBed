@@ -6,7 +6,9 @@
 
 - 双击 Windows 安装 EXE 会立即解压至当前用户目录、创建桌面图标、检测本机 Codex CLI、启动本机网页服务并打开浏览器。按住 Shift 双击可选择其他目录。发布包自带 Node.js，CodeInBed 自身的可执行文件未做数字签名。仅从可信来源下载并核对 SHA-256。
 - 默认仅监听本机。本机访问无需配对，本机其他用户或进程也可能访问。只有明确选择网卡后才启用局域网。配对后的手机能读取对话、路径和执行输出，选择模型与插件，发起可能修改文件、运行命令和消耗额度的任务。请使用普通用户权限，操作前备份，执行后检查结果。
-- 手机连接使用未加密的 HTTP。配对码无法防范网络窃听和篡改。请勿在公共、访客或不受信任的网络上使用，切勿开启公网转发、反向代理或隧道。不得用本项目未授权访问设备、获取数据或协助违法活动。
+- 局域网连接使用未加密的 HTTP。配对码无法防范网络窃听和篡改。请勿在公共、访客或不受信任的网络上使用，切勿开启公网转发、反向代理或公开隧道。不得用本项目未授权访问设备、获取数据或协助违法活动。
+- 远程入口需自行安装并配置 Tailscale，默认关闭。浏览器仍使用 HTTP，传输保护依赖 Tailscale 私网。请核实两端设备、访问权限和当地服务规则，避免将工作区交给未授权设备。连接可能使用中继，无法保证直连、延迟或可用性。
+- 电脑页面默认向 GitHub 查询本项目的公开发行信息，可在设置关闭。GitHub 会收到连接所需的 IP 和请求信息。不上传本机对话、配对码或项目文件用于检查更新。下载和安装均由用户选择。安装包未签名，运行前请核对来源与 SHA-256，保存草稿并备份重要数据。
 
 ## 数据和第三方服务
 
@@ -27,6 +29,8 @@ CodeInBed is an independent project. It is not affiliated with or endorsed by Op
 Running the unsigned Windows installer immediately extracts the app and its bundled Node.js runtime, creates a desktop shortcut, checks for the local Codex CLI, starts a local server and opens your browser. Verify the download and its checksum first. For a source-only review, download the source ZIP.
 
 Local access requires no pairing. LAN access is opt-in and uses **unencrypted HTTP**. A paired browser can read conversations and command output, run tasks, change files and incur charges. Use only authorized devices and workspaces on a trusted private network. Never expose the service to the public internet. Review changes and maintain backups.
+
+Optional remote access requires Tailscale on both devices and relies on its encrypted network. Restrict access to authorized devices. Do not use public forwarding or Funnel. The PC page checks GitHub Releases by default. GitHub receives ordinary connection metadata. You can disable automatic checks in settings. Updates are downloaded only on request and never executed automatically. Verify the source and SHA-256 before running the unsigned installer.
 
 The app stores settings, pairing data and logs locally. Codex, models and plugins may send content to external services, including across borders. Check permissions, regional availability and third-party terms before use. Revoke pairing and stop the service on the PC when finished. Closing the browser does not stop the service.
 

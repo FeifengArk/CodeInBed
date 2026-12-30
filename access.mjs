@@ -2,116 +2,139 @@ import {randomBytes,randomInt,createHash} from 'node:crypto';
 import {readFile,writeFile,stat,utimes} from 'node:fs/promises';
 import path from 'node:path';
 import QRCode from 'qrcode';
-import {local,settings,lan,runtime,fail} from './network.mjs';
+import {local,settings,lan,remoteIp,runtime,fail} from './network.mjs';
 
 const digest=s=>createHash('sha256').update(s).digest('hex');
-const deviceFile=path.join(runtime,'device.sha256');
-const rememberSeconds=30*24*60*60;
-const pending=new Map();
-let paired='',pairedUntil=0;
-if(settings.remember){
-  try{
-    // Existing installations store only the digest. Its write time is the grant time.
-    const saved=await stat(deviceFile);
-    pairedUntil=Math.min(saved.mtimeMs,Date.now())+rememberSeconds*1000;
-    if(pairedUntil>Date.now())paired=await readFile(deviceFile,'utf8');
-  }catch(e){if(e.code!=='ENOENT')throw e;}
-}
-const trusted=()=>!!paired&&pairedUntil>Date.now();
-let code='',expires=0,attempts=0;
-const valid=()=>!!code&&settings.pairCode&&Date.now()<expires&&attempts<10;
-function expire(){
-  for(const [key,p] of pending)if(p.until<=Date.now())pending.delete(key);
-}
-function cookie(req,key){return (req.headers.cookie||'').split(/;\s*/).find(p=>p.startsWith(key+'='))?.slice(key.length+1)||'';}
-export function authorized(req){
-  if(req.socket.localAddress===local&&req.socket.remoteAddress===local)return true;
-  const value=cookie(req,'bedside');
-  return !!(value&&trusted()&&digest(value)===paired);
-}
-export function renew(force=true){
-  if(force||!valid()){
-    const last=code;
-    code='';
-    if(lan&&settings.pairCode)do{code=String(randomInt(10000000,100000000));}while(code===last);
-    expires=Date.now()+900000;
-    attempts=0;
+async function channel(mode){
+  let epoch=0;
+  const deviceFile=path.join(runtime,mode==='remote'?'remote-device.sha256':'device.sha256');
+  const rememberSeconds=30*24*60*60;
+  const pending=new Map();
+  let paired='',pairedUntil=0;
+  if(settings.remember){
+    try{
+      // Existing installations store only the digest. Its write time is the grant time.
+      const saved=await stat(deviceFile);
+      pairedUntil=Math.min(saved.mtimeMs,Date.now())+rememberSeconds*1000;
+      if(pairedUntil>Date.now())paired=await readFile(deviceFile,'utf8');
+    }catch(e){if(e.code!=='ENOENT')throw e;}
   }
-}
-export async function forget(kick){
-  paired='';pairedUntil=0;pending.clear();kick();
-  await writeFile(deviceFile,'',{mode:0o600});
-}
-export async function changeTrust(old,kick){
-  if(old.remember!==settings.remember){
-    if(!trusted())paired='';
-    await writeFile(deviceFile,settings.remember?paired:'',{mode:0o600});
-    if(settings.remember&&paired){
-      const granted=new Date(pairedUntil-rememberSeconds*1000);
-      await utimes(deviceFile,granted,granted);
+  const trusted=()=>!!paired&&pairedUntil>Date.now();
+  let code='',expires=0,attempts=0;
+  const valid=()=>!!code&&settings.pairCode&&Date.now()<expires&&attempts<10;
+  function expire(){
+    for(const [key,p] of pending)if(p.until<=Date.now())pending.delete(key);
+  }
+  function cookie(req,key){return (req.headers.cookie||'').split(/;\s*/).find(p=>p.startsWith(key+'='))?.slice(key.length+1)||'';}
+  function authorized(req){
+    if(req.socket.localAddress===local&&req.socket.remoteAddress===local)return true;
+    const value=cookie(req,'bedside');
+    return !!(value&&trusted()&&digest(value)===paired);
+  }
+  function renew(force=true){
+    if(force||!valid()){
+      const last=code;
+      code='';
+      if((mode==='lan'?lan:remoteIp)&&settings.pairCode)do{code=String(randomInt(10000000,100000000));}while(code===last);
+      expires=Date.now()+900000;
+      attempts=0;
     }
   }
-  if(old.pairCode!==settings.pairCode)pending.clear();
-  renew(old.pairCode!==settings.pairCode);
-}
-export function requests(){
-  expire();
-  return [...pending.values()].filter(p=>!p.decision).map(({id,ip,device,until})=>({id,ip,device,until}));
-}
-export async function pairing(address){
-  expire();
-  const pin=valid()?code:'';
-  const qr=lan?await QRCode.toDataURL(address+(pin?'#'+pin:''),{width:320,margin:4}):'';
-  return {paired:trusted(),lan,address,qr,code:pin,expires:pin?expires:0,pairCode:settings.pairCode,remember:settings.remember,
-    requests:requests()};
-}
-export function decide(id,allow){
-  expire();
-  const found=[...pending.values()].find(p=>p.id===id);
-  if(!found||found.decision)throw fail(409,'申请已处理或过期。');
-  found.decision=allow?'yes':'no';
-}
-async function grant(res,kick){
-  const value=randomBytes(32).toString('hex');
-  paired=digest(value);
-  pairedUntil=Date.now()+rememberSeconds*1000;
-  code='';pending.clear();kick();
-  await writeFile(deviceFile,settings.remember?paired:'',{mode:0o600});
-  res.setHeader('Set-Cookie','bedside='+value+'; Path=/; HttpOnly; SameSite=Strict'+(settings.remember?'; Max-Age='+rememberSeconds:''));
-  return {ok:true};
-}
-export async function pairAction(req,res,key,kick){
-  if(req.headers['content-type']!=='application/json')throw fail(415,'请使用配对页面。');
-  if(req.headers.origin!=='http://'+req.headers.host)throw fail(403,'请使用本机页面。');
-  let input='';
-  for await(const chunk of req){
-    if(input.length+chunk.length>256)throw fail(413,'配对信息过长。');
-    input+=chunk;
+  async function forget(kick){
+    epoch++;paired='';pairedUntil=0;pending.clear();kick(mode);
+    await writeFile(deviceFile,'',{mode:0o600});
   }
-  let data;
-  try{data=JSON.parse(input);}catch{throw fail(400,'请求格式有误。');}
-  if(key==='/pair'){
-    if(!valid())throw fail(403,'配对码已失效，请在电脑上刷新。');
-    if(data?.code!==code){attempts++;throw fail(403,'配对码不正确，请查看电脑上的最新配对码。');}
-    return grant(res,kick);
+  async function changeTrust(old,kick){
+    if(old.remember!==settings.remember){
+      if(!trusted())paired='';
+      await writeFile(deviceFile,settings.remember?paired:'',{mode:0o600});
+      if(settings.remember&&paired){
+        const granted=new Date(pairedUntil-rememberSeconds*1000);
+        await utimes(deviceFile,granted,granted);
+      }
+    }
+    if(old.pairCode!==settings.pairCode){epoch++;pending.clear();}
+    renew(old.pairCode!==settings.pairCode);
   }
-  if(settings.pairCode)throw fail(403,'电脑已开启配对码，请刷新页面。');
-  expire();
-  const remote=req.socket.remoteAddress;
-  const secret=cookie(req,'bedside_request');
-  const current=pending.get(digest(secret));
-  if(key==='/pair/request'){
-    if(current&&current.ip===remote&&!current.decision)return {waiting:true};
-    if(pending.size>=10||[...pending.values()].filter(p=>p.ip===remote).length>=3)throw fail(429,'请稍后再申请。');
-    const nonce=randomBytes(32).toString('hex');
-    const ua=req.headers['user-agent']||'';
-    const device=/iphone/i.test(ua)?'iPhone':/ipad/i.test(ua)?'iPad':/android/i.test(ua)?'Android':/windows/i.test(ua)?'Windows':'浏览器';
-    pending.set(digest(nonce),{id:randomBytes(8).toString('hex'),ip:remote,device,until:Date.now()+120000});
-    res.setHeader('Set-Cookie','bedside_request='+nonce+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=120');
+  function requests(){
+    expire();
+    return [...pending.values()].filter(p=>!p.decision).map(({id,ip,device,until})=>({id,ip,device,until}));
+  }
+  async function pairing(address){
+    expire();
+    const pin=valid()?code:'';
+    const qr=address?await QRCode.toDataURL(address+(pin?'#'+pin:''),{width:320,margin:4}):'';
+    return {paired:trusted(),lan:!!address,address,qr,code:address?pin:'',expires:address&&pin?expires:0,pairCode:settings.pairCode,remember:settings.remember,
+      requests:requests()};
+  }
+  function decide(id,allow){
+    expire();
+    const found=[...pending.values()].find(p=>p.id===id);
+    if(!found)return false;
+    if(found.decision)throw fail(409,'申请已处理或过期。');
+    found.decision=allow?'yes':'no';return true;
+  }
+  async function grant(res,kick){
+    const value=randomBytes(32).toString('hex');
+    paired=digest(value);
+    pairedUntil=Date.now()+rememberSeconds*1000;
+    code='';pending.clear();kick(mode);
+    await writeFile(deviceFile,settings.remember?paired:'',{mode:0o600});
+    res.setHeader('Set-Cookie','bedside='+value+'; Path=/; HttpOnly; SameSite=Strict'+(settings.remember?'; Max-Age='+rememberSeconds:''));
+    return {ok:true};
+  }
+  async function pairAction(req,res,key,kick){
+    const snapshot=epoch;
+    if(req.headers['content-type']!=='application/json')throw fail(415,'请使用配对页面。');
+    if(req.headers.origin!=='http://'+req.headers.host)throw fail(403,'请使用本机页面。');
+    let input='';
+    for await(const chunk of req){
+      if(input.length+chunk.length>256)throw fail(413,'配对信息过长。');
+      input+=chunk;
+    }
+    if(snapshot!==epoch)throw fail(409,'连接方式已改变，请重新配对。');
+    let data;
+    try{data=JSON.parse(input);}catch{throw fail(400,'请求格式有误。');}
+    if(key==='/pair'){
+      if(!valid())throw fail(403,'配对码已失效，请在电脑上刷新。');
+      if(data?.code!==code){attempts++;throw fail(403,'配对码不正确，请查看电脑上的最新配对码。');}
+      return grant(res,kick);
+    }
+    if(settings.pairCode)throw fail(403,'电脑已开启配对码，请刷新页面。');
+    expire();
+    const remote=req.socket.remoteAddress;
+    const secret=cookie(req,'bedside_request');
+    const current=pending.get(digest(secret));
+    if(key==='/pair/request'){
+      if(current&&current.ip===remote&&!current.decision)return {waiting:true};
+      if(pending.size>=10||[...pending.values()].filter(p=>p.ip===remote).length>=3)throw fail(429,'请稍后再申请。');
+      const nonce=randomBytes(32).toString('hex');
+      const ua=req.headers['user-agent']||'';
+      const device=/iphone/i.test(ua)?'iPhone':/ipad/i.test(ua)?'iPad':/android/i.test(ua)?'Android':/windows/i.test(ua)?'Windows':'浏览器';
+      pending.set(digest(nonce),{id:randomBytes(8).toString('hex'),ip:remote,device,until:Date.now()+120000});
+      res.setHeader('Set-Cookie','bedside_request='+nonce+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=120');
+      return {waiting:true};
+    }
+    if(!current||current.ip!==remote)throw fail(410,'申请已过期，请重新申请。');
+    if(current.decision==='no'){pending.delete(digest(secret));throw fail(403,'电脑已拒绝本次连接。');}
+    if(current.decision==='yes')return grant(res,kick);
     return {waiting:true};
   }
-  if(!current||current.ip!==remote)throw fail(410,'申请已过期，请重新申请。');
-  if(current.decision==='no'){pending.delete(digest(secret));throw fail(403,'电脑已拒绝本次连接。');}
-  if(current.decision==='yes')return grant(res,kick);
-  return {waiting:true};
+  return {authorized,renew,forget,changeTrust,requests,pairing,decide,pairAction,
+    reset(){epoch++;pending.clear();renew();}};
 }
+const channels={lan:await channel('lan'),remote:await channel('remote')};
+const select=req=>remoteIp&&req.socket.localAddress===remoteIp?channels.remote:channels.lan;
+export const authorized=req=>select(req).authorized(req);
+export const pairAction=(req,res,key,kick)=>select(req).pairAction(req,res,key,kick);
+export const pairing=(address,mode='lan')=>channels[mode].pairing(address);
+export const requests=()=>Object.values(channels).flatMap(c=>c.requests());
+export function decide(id,allow){
+  if(!Object.values(channels).some(c=>c.decide(id,allow)))throw fail(409,'申请已处理或过期。');
+}
+export function renew(force=true,mode){
+  for(const [key,c] of Object.entries(channels))if(!mode||key===mode)c.renew(force);
+}
+export const resetMode=mode=>channels[mode].reset();
+export const forget=kick=>Promise.all(Object.values(channels).map(c=>c.forget(kick)));
+export const changeTrust=(old,kick)=>Promise.all(Object.values(channels).map(c=>c.changeTrust(old,kick)));

@@ -57,6 +57,7 @@ test('发布清单排除运行状态、凭据文件和本机依赖，所有锁�
   assert.ok((await read('README.md')).includes(pkg.description));
   for(const page of ['connect','pair'])assert.match(await read('public/'+page+'.html'),/href="\/disclaimer"/);
   assert.equal(lock.version,pkg.version);
+  assert.equal((await import('../updates.mjs')).currentVersion,pkg.version);
   assert.equal(lock.packages[''].version,pkg.version);
   assert.ok((await read('bridge.mjs')).includes("version:'"+pkg.version+"'"));
   for(const [key,dep] of Object.entries(lock.packages)){
@@ -104,7 +105,7 @@ test('Windows 快捷方式保留同名项，首次创建、重复启动和手动
   });
 });
 
-test('新安装仅监听本机，只有手动选中的私网 /24 网卡可用于手机连接',async t=>{
+test('新安装仅监听本机，只有手动选中的私网 IPv4 网卡可用于手机连接',async t=>{
   const {load,dir,runtime}=await fixture(t);
   t.mock.method(os,'networkInterfaces',()=>({home:[nic('10.23.8.5')]}));
   const network=await load('network.mjs');
@@ -114,7 +115,7 @@ test('新安装仅监听本机，只有手动选中的私网 /24 网卡可用于
     nic('10.23.8.5'),nic('172.31.5.16'),nic('192.168.80.10'),nic('192.0.2.8'),nic('172.32.5.6'),
     nic('127.0.0.1'),nic('0.0.0.0'),nic('::1'),{...nic('10.23.8.9'),netmask:'255.255.0.0'}
   ]});
-  assert.deepEqual(choices.map(n=>n.address),['10.23.8.5','172.31.5.16','192.168.80.10']);
+  assert.deepEqual(choices.map(n=>n.address),['10.23.8.5','172.31.5.16','192.168.80.10','10.23.8.9']);
   assert.equal(network.sameSubnet('10.23.8.5','10.23.8.123'),true);
   assert.equal(network.sameSubnet('10.23.8.5','10.23.80.123'),false);
   const cli=(...args)=>run(process.execPath,['manage.mjs','lan',...args],{cwd:dir,windowsHide:true});
@@ -145,4 +146,47 @@ test('重启后不再显示已超过 30 天的配对记录',async t=>{
   await utimes(file,past,past);
   const access=await load('access.mjs');
   assert.equal((await access.pairing('')).paired,false);
+});
+
+test('局域网使用真实掩码，远程只识别 Tailscale 网卡，两个入口分别校验配对',async t=>{
+  const {load}=await fixture(t);
+  const lan='192.168.16.21',remote='100.77.12.4';
+  const devices={WiFi:[{...nic(lan),netmask:'255.255.254.0'}],Tailscale:[nic(remote)],ISP:[nic('100.85.10.8')]};
+  t.mock.method(os,'networkInterfaces',()=>devices);
+  const net=await load('network.mjs'),access=await load('access.mjs');
+  assert.deepEqual(net.networks().remote.map(n=>n.address),[remote]);
+  assert.throws(()=>net.plannedNetwork('remote','100.85.10.8'),e=>e.statusCode===409);
+  assert.throws(()=>net.plannedNetwork('lan','0.0.0.0'));
+  assert.equal(net.permits(lan,'192.168.17.42'),false);
+  await net.commitNetwork(net.plannedNetwork('lan',lan));
+  await net.commitNetwork(net.plannedNetwork('remote',remote));
+  assert.equal(net.permits(lan,'192.168.17.42'),true);
+  assert.equal(net.permits(lan,'192.168.18.6'),false);
+  assert.equal(net.permits(lan,'192.168.17.255'),false);
+  assert.equal(net.permits(lan,'100.90.11.3'),false);
+  assert.equal(net.permits(remote,'100.90.11.3'),true);
+  assert.equal(net.permits(remote,'192.168.16.20'),false);
+  assert.equal(net.sameSubnet(lan,'192.168.16.20','255.0.255.0'),false);
+  assert.equal(net.permits('127.0.0.1',lan),false);
+  access.renew();
+  const grant=async(host,mode,peer)=>{
+    const link='http://'+host+':47831';
+    const {code}=await access.pairing(link+'/',mode);
+    assert.match(code,/^\d{8}$/);
+    const req={socket:{localAddress:host,remoteAddress:peer},headers:{host:host+':47831',origin:link,'content-type':'application/json'},
+      async *[Symbol.asyncIterator](){yield JSON.stringify({code});}};
+    const res={setHeader:(key,value)=>{req.headers.cookie=value.split(';')[0];}};
+    await access.pairAction(req,res,'/pair',()=>{});
+    return req;
+  };
+  const a=await grant(lan,'lan','192.168.16.40'),b=await grant(remote,'remote','100.90.11.3');
+  assert.ok(access.authorized(a)&&access.authorized(b));
+  assert.ok(!access.authorized({...b,headers:a.headers}));
+  assert.ok(!access.authorized({...a,headers:b.headers}));
+  delete devices.Tailscale;
+  assert.equal(net.permits(remote,'100.90.11.3'),false);
+  await net.commitNetwork(net.plannedNetwork('remote',''));
+  assert.equal(net.networks().lanIp,lan);
+  await access.forget(()=>{});
+  assert.equal(access.authorized(a),false);
 });

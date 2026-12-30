@@ -29,6 +29,14 @@ dialog.innerHTML=`
       </details>
       <div id="bsLocation"><span>当前手机地址</span><b id="bsAddress">正在获取…</b></div>
       <div id="bsPC" hidden>
+        <section id="bsUpdates" hidden aria-labelledby="bsUpdatesHeading">
+          <h3 id="bsUpdatesHeading">CodeInBed 更新</h3>
+          <div class="bsRow">
+            <span id="bsUpdateSummary" role="status">查看稳定版本和更新记录</span>
+            <button type="button" id="bsCheckUpdates" aria-haspopup="dialog">检查更新</button>
+          </div>
+          <label class="bsRow"><span>自动检查更新<small>在此浏览器打开电脑页面时检查 GitHub Releases。开关立即生效，只提示，不自动安装。</small></span><input id="bsAutoUpdates" type="checkbox" role="switch"></label>
+        </section>
         <section id="bsCli">
           <div class="cli-title"><label for="bsCodexPath">Codex 路径</label><button type="button" id="bsDetect">自动检测</button></div>
           <div class="cli-input"><input type="text" dir="ltr" spellcheck="false" autocomplete="off" id="bsCodexPath" placeholder="留空自动检测，或粘贴完整路径"><button type="button" id="bsCheck">验证路径</button></div>
@@ -177,6 +185,8 @@ $('bsForm').onsubmit=async e=>{
   finally{$('bsSave').disabled=false;}
 };
 if(pc){
+  // Keep the PC-only update module independent of Codex startup and mobile pairing.
+  import('./updates.js').catch(()=>{});
   const prompt=document.createElement('aside');
   prompt.id='bsApproval';prompt.hidden=true;
   prompt.innerHTML='<strong>新手机申请连接</strong><p></p><small>允许后，该浏览器可查看对话和操作项目，原设备会断开。</small><div><button type="button">拒绝</button><button type="button">允许连接</button></div>';
