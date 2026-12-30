@@ -6,7 +6,7 @@ Use Codex on your Windows PC from your phone’s browser over a trusted LAN. An 
 
 **[下载 Windows 版和源码](https://github.com/FeifengArk/CodeInBed/releases/latest)** · [使用说明](使用说明.md) · [启用手机连接](使用说明.md#启用手机连接) · [免责声明](DISCLAIMER.md) · [安全与隐私](SECURITY.md) · [更新记录](CHANGELOG.md) · [许可证](LICENSE)
 
-CodeInBed 可供 Cockpit Tools 用户搭配使用，独立运行，无需安装 Cockpit Tools。两个项目之间没有直接的账号或配置同步。CodeInBed 独立开发，未获 OpenAI 或 Cockpit Tools 官方背书。项目使用了 AI 辅助开发，原创部分按 [MITNA-1.0](LICENSE) 公开源码，含使用主体限制。
+CodeInBed 可供 Cockpit Tools 用户搭配使用，独立运行，无需安装 Cockpit Tools。两个项目之间没有直接的账号或配置同步。CodeInBed 独立开发，未获 OpenAI 或 Cockpit Tools 官方背书。项目使用了 AI 辅助开发。
 
 > **运行前请阅读[免责声明](DISCLAIMER.md)。** 首次安装仅电脑可用。配对后手机能读取对话、命令输出和项目路径，也能消耗额度并发起会修改文件的任务。HTTP 未加密，请只在可信家庭网络使用，禁止公网转发。模型和插件可能向外部服务发送数据，操作重要项目之前请先备份。
 
@@ -73,8 +73,6 @@ CodeInBed 可供 Cockpit Tools 用户搭配使用，独立运行，无需安装 
 
 ## 许可
 
-CodeInBed 的原创部分采用 [MIT + NO ANTHROPIC License（MITNA-1.0）](LICENSE)，标识为 `LicenseRef-MITNA-1.0`。文本来自 [Learnmore-smart/mitna](https://github.com/Learnmore-smart/mitna)。许可文件保留项目更名前的版权署名 Bedside Codex contributors。
-
-协议排除 Anthropic 及其定义的关联方，也限制通过 Claude、Claude Code、Anthropic API 等途径处理本项目。修改或再分发前，请阅读 [LICENSE](LICENSE) 中的适用范围、声明保留和下游传递要求。由于存在主体限制，本项目属于源码可用许可，不符合 [OSI 开源定义第 5 条](https://opensource.org/osd)。
+CodeInBed 的原创部分采用 [MIT + NO ANTHROPIC License（MITNA-1.0）](LICENSE)。许可文本来自 [Learnmore-smart/mitna](https://github.com/Learnmore-smart/mitna)。
 
 第三方依赖沿用各自的许可证，详见[第三方声明](THIRD_PARTY_NOTICES.md)和[锁文件](package-lock.json)。生成配对二维码的直接依赖 [qrcode](https://github.com/soldair/node-qrcode) 使用 MIT 许可。Codex CLI 需单独安装。
