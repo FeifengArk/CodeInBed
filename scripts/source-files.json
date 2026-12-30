@@ -31,6 +31,7 @@
   "public/connect.css",
   "public/connect.html",
   "public/connect.js",
+  "public/connection.js",
   "public/controls.js",
   "public/index.html",
   "public/insets.css",

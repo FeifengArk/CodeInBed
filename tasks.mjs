@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {stat} from 'node:fs/promises';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -20,6 +21,7 @@ export class Tasks {
   known=new Map();
   archived=new Map();
   busy=new Set();
+  queued=new Map();
   trashDrafts=new Map();
   projects=[root];
   projectDetails=[];
@@ -71,7 +73,7 @@ export class Tasks {
     const rev=this.revision;
     await Promise.all([this.refresh(),bootstrap?this.bridge.models().then(m=>{this.models=m;}):null]);
     if(this.revision!==rev)await this.refresh();
-    return {threads:this.threads.map(decorate),projects:this.projects,projectDetails:this.projectDetails,cwd:root,...(bootstrap?{models:this.models}:{})};
+    return {threads:this.threads.map(t=>({...decorate(t),queued:this.queueInfo(t.id)})),projects:this.projects,projectDetails:this.projectDetails,cwd:root,...(bootstrap?{models:this.models}:{})};
   }
   async trash(){
     const items=await this.bridge.list({archived:true});
@@ -172,13 +174,80 @@ export class Tasks {
     if(!this.known.has(id))throw fail(404,'请刷新会话列表。');
     const doc=await this.bridge.read(id);
     this.observe(doc);
-    return decorate(doc);
+    return {...decorate(doc),queued:this.queueInfo(id)};
   }
-  async action(id,action,b){
+  queueInfo(id){
+    const item=this.queued.get(id);
+    if(!item)return null;
+    return {key:item.key,state:item.state,reason:item.reason,preview:item.text.slice(0,100),expires:item.expires};
+  }
+  queueChanged(id){
+    this.broadcast({type:'queue',id,queued:this.queueInfo(id)});
+  }
+  scheduleQueue(id,item,ms){
+    clearTimeout(item.timer);
+    item.timer=setTimeout(()=>this.runQueue(id,item),ms);
+    item.timer.unref();
+  }
+  clearQueued(id,item){
+    if(this.queued.get(id)!==item)return;
+    clearTimeout(item.timer);
+    this.queued.delete(id);this.queueChanged(id);
+  }
+  revokeQueue(scope){
+    for(const [id,item] of this.queued)if(item.scope===scope&&item.state!=='sending')this.clearQueued(id,item);
+  }
+  async runQueue(id,item){
+    const current=()=>this.queued.get(id)===item;
+    if(!current()||item.state==='held'||item.state==='sending'||item.checking)return;
+    const authorized=()=>current()&&item.permitted()&&item.expires>Date.now()&&!this.archived.has(id);
+    const hold=reason=>{
+      if(!current())return;
+      item.state='held';item.reason=reason;this.queueChanged(id);
+    };
+    if(!authorized())return hold('已过期或连接授权已变化，未发送');
+    if(this.busy.has(id))return this.scheduleQueue(id,item,2500);
+    item.checking=true;
+    try{
+      const last=await this.bridge.latestTurn(id);
+      if(!current())return;
+      if(!last||last.id!==item.turnId)return hold('原对话已有新进度，未发送');
+      if(last.status==='inProgress'||(last.status==='interrupted'&&last.completedAt==null&&last.durationMs==null)){
+        return this.scheduleQueue(id,item,5000);
+      }
+      if(last.status!=='completed')return hold('上一轮未正常完成，未发送');
+      if(!authorized())return hold('已过期或连接授权已变化，未发送');
+      if(this.busy.has(id))return this.scheduleQueue(id,item,2500);
+      this.busy.add(id);
+      try{
+        const [model,effort]=this.selection(item);
+        await this.bridge.send(id,item.text,model,effort,[],{
+          turnId:item.turnId,canStart:authorized,onStart:()=>{item.state='sending';this.queueChanged(id);}
+        });
+        this.clearQueued(id,item);
+      }finally{this.busy.delete(id);this.invalidate();}
+    }catch(e){
+      // Retry writer acquisition only. An uncertain turn/start is never replayed.
+      if(!current())return;
+      if(e.waitingForWriter&&item.state!=='sending'){
+        if(item.state!=='writer'){item.state='writer';this.queueChanged(id);}
+        return this.scheduleQueue(id,item,6000);
+      }
+      hold(item.state==='sending'?'发送结果待核对，请先查看对话':'状态核对失败，未发送');
+    }finally{item.checking=false;}
+  }
+  async action(id,action,b,session={}){
     if(action==='restore'){
       if(!this.archived.has(id))await this.trash();
       if(!this.archived.has(id))throw fail(404,'归档和回收站里没有这项任务。');
     }else if(!this.known.has(id)||this.archived.has(id))throw fail(404,'当前列表里没有此任务，请刷新。');
+    const queued=this.queued.get(id);
+    if(action==='unqueue'){
+      if(!queued||queued.key!==b.key||queued.state==='sending')throw fail(409,'排队状态已改变，请刷新核对。');
+      this.clearQueued(id,queued);
+      return {ok:true,text:queued.text};
+    }
+    if(queued&&['send','resume','queue','archive','trash'].includes(action))throw fail(409,'请先处理这条对话中的排队消息。');
     if(action==='pin'||action==='unread'){
       if(typeof b.value!=='boolean')throw fail(400,'状态参数有误。');
       if(action==='unread'&&b.auto&&(!meta.get(id)?.autoUnread||meta.get(id)?.completedTurn!==b.turnId))return {ok:true,...decorate(this.known.get(id))};
@@ -242,14 +311,25 @@ export class Tasks {
         const live=this.bridge.state(id);
         return {ok:true,...live,paused:!!meta.get(id)?.paused&&live.status==='interrupted'};
       }
-      if(!['send','resume'].includes(action))throw fail(404,'不支持此操作。');
+      if(!['send','resume','steer','queue'].includes(action))throw fail(404,'不支持此操作。');
       if(action==='resume'){
         const doc=await this.read(id);
         if(!doc.paused&&doc.status!=='interrupted')throw fail(409,'任务不处于暂停状态。');
         b.text='请从上次中断处继续完成原任务。先核对已有进度，避免重复执行已完成的操作。';
       }
       if(typeof b.text!=='string'||!b.text.trim()||b.text.length>60000)throw fail(400,'消息应为 1 至 60000 个字符。');
+      if(action==='steer')return await this.bridge.steer(id,b.turnId,b.text.trim());
       const [model,effort]=this.selection(b);
+      if(action==='queue'){
+        if(typeof b.turnId!=='string'||!b.turnId||!session.permitted?.()||this.queued.size>=32)throw fail(409,'无法排队，请核对任务状态和连接。');
+        const last=await this.bridge.latestTurn(id);
+        if(!last||last.id!==b.turnId||!session.permitted()||!['completed','inProgress','interrupted'].includes(last.status)||
+          (last.status==='interrupted'&&(last.completedAt!=null||last.durationMs!=null)))throw fail(409,'原任务已经变化，请核对后重新发送。');
+        const item={key:randomUUID(),turnId:last.id,text:b.text.trim(),model,effort,expires:Date.now()+3600000,
+          state:'waiting',scope:session.scope,permitted:session.permitted};
+        this.queued.set(id,item);this.queueChanged(id);this.scheduleQueue(id,item,1800);
+        return {ok:true,queued:this.queueInfo(id)};
+      }
       const ids=b.tools??[];
       if(!Array.isArray(ids)||ids.length>5||ids.some(i=>typeof i!=='string'||i.length!==24))throw fail(400,'请选择最多 5 个可用插件或技能。');
       const inputs=[];

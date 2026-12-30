@@ -79,6 +79,7 @@
   <button id="chatMore" class="icon" type="button" aria-label="对话操作" title="对话操作" aria-haspopup="dialog" aria-controls="actionDialog" hidden><svg><use href="#more"/></svg></button>
   <button id="quickNewChat" class="icon" type="button" aria-label="新建对话" title="新建对话"><svg><use href="#write"/></svg></button>
 </header>
+<button type="button" id="reconnectBtn" hidden>重连</button>
 <button type="button" id="projectSync" hidden aria-live="polite"></button>
 <section id="scrollArea" aria-label="对话内容">
 <div id="emptyState">
@@ -108,11 +109,17 @@
   </div>
   <div class="writer-actions">
     <button type="button" id="retryOriginal">重试原对话</button>
+    <button type="button" id="waitWriter" hidden>排队发送</button>
     <button type="button" id="forkContinue">分叉继续</button>
   </div>
 </aside>
+<aside id="queuedNote" hidden>
+  <div role="status"><strong id="queueState"></strong><span id="queuePreview"></span></div>
+  <button type="button" id="unqueueBtn">撤回</button>
+</aside>
 <div class="run-actions">
   <div id="liveStatus" hidden><i class="run-glyph" aria-hidden="true"><em></em><em></em><em></em><em></em></i><span id="stepText">正在处理</span><time id="stepTime"></time></div>
+  <button type="button" id="branchLive" hidden>分叉继续</button>
   <button type="button" id="pauseBtn" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.6"/></svg>暂停任务</button>
   <button type="button" id="resumeBtn" hidden><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></svg>继续任务</button>
 </div>
@@ -123,6 +130,7 @@
 <button type="button" id="toolBtn" title="插件和技能" aria-label="插件和技能" aria-expanded="false"><svg><use href="#extensionsIcon"/></svg><span>插件</span></button>
 <div class="option model"><select id="modelSelect" hidden aria-label="选择模型"><option>默认模型</option></select></div>
 <div class="option effort"><svg><use href="#effort"/></svg><select id="effortSelect" hidden aria-label="推理强度"><option>默认</option></select></div>
+<button type="button" id="followBtn" hidden>排队发送</button>
 <button type="submit" id="sendBtn" aria-label="发送消息" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
 <button type="button" id="stopBtn" aria-label="停止任务" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/></svg>停止</button>
 </div></form>

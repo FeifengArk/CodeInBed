@@ -426,3 +426,20 @@ main.pair{display:grid;place-items:center;min-height:100dvh;background:#f5f7f4;p
 #pairForm h1{font-size:1.375rem;margin:14px 0}#pairForm p{font-size:0.875rem;color:#627169;line-height:1.65;margin:12px 0}
 #pairForm input,#pairForm button{width:100%;font-size:1rem;padding:13px;border-radius:12px;display:block;margin-top:14px;border:1px solid #d8e0dc}#pairForm button{color:white;background:#205b4d}#pairForm #note{color:#95462b}
 .phone-card{text-align:center}.phone-card img{display:block;width:min(100%,262px);height:auto;margin:auto}.phone-card b{font-size:1.4375rem;letter-spacing:4px}.phone-card a,.connect-link{color:#286d5c;text-decoration:none;font-size:0.8125rem}.connect-link{margin-left:auto;padding:10px 0 10px 6px}.phone-card a:hover,.connect-link:hover{text-decoration:underline}
+
+/* Follow-up controls remain in the composer when switching devices. */
+#reconnectBtn{align-self:center;margin:5px auto 0;padding:7px 14px;background:#fbf1e6;color:#8c4c26;border-radius:14px;font-size:.8125rem}
+#queuedNote{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:13px;background:#edf4ef;color:#225b46;margin:0 0 6px;font-size:.8125rem}
+#queuedNote>div{min-width:0;flex:1}
+#queuedNote strong,#queuePreview{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#queuePreview{color:#526c5e;margin-top:3px}
+#unqueueBtn{background:#fff;color:#205841;border-radius:10px;padding:9px 13px;flex:none}
+#followBtn{margin-left:auto;flex:none;color:white;background:var(--green);border-radius:18px;padding:0 13px;height:38px;font-size:.8125rem;white-space:nowrap}
+#followBtn:disabled{color:#597869;background:#e2ece5}
+#composer:has(#followBtn:not([hidden])) .option{display:none}
+#composer:has(#followBtn:not([hidden])) #toolBtn{display:none}
+#composer:has(#followBtn:not([hidden])) .tools:before{content:'仅追加文字';font-size:.76rem;color:#65786c;padding-left:5px}
+@media(max-height:480px){#queuedNote{padding:3px 9px}#queuePreview{display:none}}
+
+.writer-actions{flex-wrap:wrap}
+@media(max-width:420px){.writer-actions button{padding-inline:7px;white-space:nowrap;font-size:12px}}

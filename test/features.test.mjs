@@ -293,3 +293,105 @@ test('异步写入拒绝通知界面恢复草稿，已终止的轮次不再显�
   assert.equal(events.at(-1).type,'done');
   assert.equal(b.state('t').status,'error');
 });
+
+test('电脑网页与手机共享任务时，只向仍在运行的指定轮次追加文字',async()=>{
+  const b=new Bridge(),calls=[];
+  b.active.set('chat','live');
+  b.rpc=async(method,params)=>{calls.push({method,params});return {turnId:'live'};};
+  await assert.rejects(b.steer('chat','stale','no'),e=>e.statusCode===409);
+  await assert.rejects(b.steer('native','live','no'),e=>e.statusCode===409);
+  await b.steer('chat','live','more');
+  assert.deepEqual(calls,[{method:'turn/steer',params:{threadId:'chat',expectedTurnId:'live',input:[{type:'text',text:'more',text_elements:[]}]}}]);
+});
+
+async function followupFixture(t){
+  const {tasks:{Tasks}}=await isolated(t);
+  const bridge=new Bridge(),events=[];
+  const tasks=new Tasks(bridge,e=>events.push(e));
+  const last={id:'desktop',status:'interrupted',startedAt:Math.floor(Date.now()/1000),completedAt:null};
+  bridge.latestTurn=async()=>({...last});
+  tasks.known.set('a',{id:'a',status:'running',external:true,turnId:last.id});
+  const session={scope:'lan',permitted:()=>true};
+  const data={turnId:'desktop',text:'follow-up'};
+  const result=await tasks.action('a','queue',data,session);
+  const item=tasks.queued.get('a');
+  assert.equal(result.queued.key,item.key);
+  tasks.scheduleQueue=()=>{};
+  clearTimeout(item.timer);
+  return {bridge,tasks,item,last,events,session,data,run:()=>tasks.runQueue('a',item)};
+}
+test('桌面端等待完成与释放占用，浏览器离线时仍只提交一次，不能跨轮次',async t=>{
+  const f=await followupFixture(t);
+  let probes=0,sends=0;
+  f.bridge.send=async(id,text,m,e,tools,guard)=>{
+    assert.equal(text,'follow-up');assert.equal(guard.turnId,'desktop');
+    if(++probes===1)throw Object.assign(Error('busy'),{waitingForWriter:true});
+    assert.ok(guard.canStart());guard.onStart();sends++;
+    return {turnId:'second'};
+  };
+  await assert.rejects(f.tasks.action('a','queue',f.data,f.session),e=>e.statusCode===409);
+  await f.run();assert.equal(probes,0);
+  f.last.status='completed';
+  await f.run();assert.equal(f.item.state,'writer');
+  await Promise.all([f.run(),f.run()]);await f.run();
+  assert.equal(sends,1);assert.equal(f.tasks.queued.size,0);assert.equal(f.tasks.busy.size,0);
+  assert.equal(f.events.at(-1).queued,null);
+});
+test('撤回、配对撤销、超时、任务中断或被替换均阻止排队发送',async t=>{
+  for(const condition of ['cancel','forget','expired','failed','interrupted','different']){
+    const f=await followupFixture(t);
+    f.bridge.send=async()=>assert.fail('follow-up should not be sent');
+    f.last.status='completed';
+    if(condition==='cancel'){
+      await assert.rejects(f.tasks.action('a','unqueue',{key:'stale'}));
+      const draft=await f.tasks.action('a','unqueue',{key:f.item.key});
+      assert.equal(draft.text,f.data.text);
+    }else if(condition==='forget')f.tasks.revokeQueue('lan');
+    else if(condition==='expired')f.item.expires=1;
+    else if(condition==='different')f.last.id='new';
+    else{f.last.status=condition;f.last.completedAt=100;}
+    await f.run();
+    assert.ok(!f.tasks.queued.size||f.item.state==='held');
+    assert.ok(!f.events.some(e=>e.queued?.state==='sending'));
+  }
+});
+test('获取写入权限期间可撤回，已提交但结果未知的消息不自动重试',async t=>{
+  const f=await followupFixture(t);
+  f.last.status='completed';
+  let starts=0;
+  f.bridge.start=async()=>{};
+  f.bridge.rpc=async op=>{
+    if(op==='thread/turns/list')return {data:[f.last]};
+    if(op==='thread/resume'){
+      await f.tasks.action('a','unqueue',{key:f.item.key});
+      return {thread:{status:{type:'idle'}}};
+    }
+    if(op==='turn/start')starts++;
+    return {};
+  };
+  await f.run();assert.equal(starts,0);
+  const g=await followupFixture(t);
+  g.last.status='completed';
+  g.bridge.send=async(id,text,model,effort,tools,guard)=>{guard.onStart();starts++;throw Error('timeout');};
+  await g.run();await g.run();
+  assert.equal(starts,1);assert.equal(g.item.state,'held');
+  assert.match(g.item.reason,/核对/);
+});
+
+test('唤醒时补回当前回复，历史已包含的前缀不会显示两遍，完成后清理内存',async()=>{
+  const b=new Bridge();b.start=async()=>{};
+  b.active.set('chat','t');
+  const thread={id:'chat',status:{type:'active'},updatedAt:1,cwd:'D:/example'};
+  const turn={id:'t',status:'inProgress',items:[]};
+  b.rpc=async op=>{
+    if(op==='thread/read')return {thread};
+    if(op==='thread/turns/list')return {data:[{...turn}]};
+    if(op==='thread/items/list')return {data:[{turnId:'t',item:{type:'agentMessage',id:'message',text:'前半'}}]};
+    assert.fail(op);
+  };
+  for(const delta of ['前半','后半'])b.notify('item/agentMessage/delta',{threadId:'chat',turnId:'t',itemId:'message',delta});
+  const result=await b.read('chat');
+  assert.equal(result.messages.length,1);assert.equal(result.messages[0].text,'前半后半');
+  assert.equal(result.messages[0].streaming,true);
+  b.finish('chat',{id:'t',status:'completed'});assert.equal(b.replies.size,0);
+});

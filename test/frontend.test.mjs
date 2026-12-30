@@ -199,3 +199,82 @@ test('普通 409 和过时的错误事件都不触发写入冲突恢复',async()
   assert.equal(p.get('writerRecovery').hidden,true);
   assert.equal(p.get('promptInput').value,'');
 });
+
+test('桌面任务可排队、取回原稿或立即分叉，不向原轮并发提交',async()=>{
+  const p=await writerPage();
+  p.event('status','desktop',{external:true,status:'running'});
+  p.write('电脑完成后再继续');
+  assert.equal(p.get('followBtn').textContent,'排队发送');
+  assert.equal(p.get('followBtn').disabled,false);
+  assert.equal(p.get('branchLive').hidden,false);
+  await p.get('followBtn').onclick();
+  assert.equal(p.calls.length,0);
+  p.api.confirm=()=>true;
+  p.api.queue=()=>({ok:true,queued:{key:'one',state:'waiting',preview:'电脑完成后再继续'}});
+  p.api.unqueue=()=>({ok:true,text:'电脑完成后再继续'});
+  await p.get('followBtn').onclick();
+  assert.equal(p.calls.at(-1).body.turnId,'desktop');
+  assert.equal(p.get('queuedNote').hidden,false);
+  assert.equal(p.get('promptInput').value,'');
+  await p.get('unqueueBtn').onclick();
+  assert.equal(p.get('promptInput').value,'电脑完成后再继续');
+  assert.equal(p.get('queuedNote').hidden,true);
+  assert.equal(p.sends().length,0);
+});
+test('电脑网页发起的任务允许手机补充文字，失败保留草稿',async()=>{
+  const p=await writerPage();
+  p.event('status','owned',{external:false,status:'running',stoppable:true});
+  p.write('只改首页');
+  assert.equal(p.get('followBtn').textContent,'补充指令');
+  p.api.steer=()=>({status:409,error:'task changed'});
+  await p.get('followBtn').onclick();
+  assert.equal(p.get('promptInput').value,'只改首页');
+  assert.equal(p.calls.at(-1).body.turnId,'owned');
+  p.api.steer=()=>({ok:true,turnId:'owned'});
+  await p.get('followBtn').onclick();
+  assert.equal(p.get('promptInput').value,'');
+  assert.equal(p.sends().length,0);
+});
+test('手机唤醒、网络切换与静默断流重建单个连接，过期回调不生效',async t=>{
+  const {watchEvents}=await import('../public/connection.js');
+  const sockets=[],received=[],opens=[],timers=new Map();
+  let now=1700000000000,watchdog;
+  t.mock.method(Date,'now',()=>now);
+  class Source extends EventTarget{
+    constructor(url){super();this.url=url;this.readyState=1;sockets.push(this);}
+    close(){this.closed=true;}
+    fire(type,data){this.dispatchEvent(Object.assign(new Event(type),{data}));}
+  }
+  const doc=Object.assign(new EventTarget(),{hidden:false});
+  const env=Object.assign(new EventTarget(),{document:doc,navigator:{onLine:true},EventSource:Source,
+    setTimeout(fn){timers.set(fn,fn);return fn;},clearTimeout(id){timers.delete(id);},
+    setInterval(fn){watchdog=fn;return fn;},clearInterval(){watchdog=null;}});
+  const control=watchEvents({event:v=>received.push(v),port:()=>{},connected:v=>opens.push(v),disconnected:()=>{}},env);
+  const first=sockets[0];first.fire('open');
+  now+=20000;first.fire('heartbeat');now+=21000;watchdog();
+  assert.equal(sockets.length,1);
+  now+=7000;watchdog();assert.equal(first.closed,true);assert.equal(timers.size,1);
+  [...timers.keys()][0]();
+  const next=sockets.at(-1);next.fire('open');
+  first.fire('message','1');next.fire('message','2');
+  assert.deepEqual(received,[2]);assert.equal(first.url,next.url);
+  doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));assert.ok(next.closed);
+  doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));sockets.at(-1).fire('open');
+  env.navigator.onLine=false;env.dispatchEvent(new Event('offline'));assert.ok(sockets.at(-1).closed);
+  env.navigator.onLine=true;env.dispatchEvent(new Event('online'));sockets.at(-1).fire('open');
+  assert.deepEqual(opens,[false,true,true,true]);
+  assert.equal(sockets.filter(s=>!s.closed).length,1);
+  control.close();assert.equal(watchdog,null);assert.equal(timers.size,0);
+});
+
+test('原对话写入锁尚未释放时可以选择排队，不自动发起第二次写入',async()=>{
+  const p=await writerPage();
+  p.rows.a.turnId='previous';await p.context.openThread('a',false);
+  p.write('继续上一个任务');await p.submit();
+  assert.equal(p.get('waitWriter').hidden,false);
+  p.api.confirm=()=>true;
+  p.api.queue=()=>({ok:true,queued:{key:'key',state:'waiting',preview:'继续上一个任务'}});
+  await p.get('waitWriter').onclick();
+  assert.equal(p.calls.at(-1).body.turnId,'previous');
+  assert.equal(p.get('queuedNote').hidden,false);assert.equal(p.sends().length,1);
+});

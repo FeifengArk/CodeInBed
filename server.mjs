@@ -7,7 +7,7 @@ import {cleanPath,detectCodex} from './codex-path.mjs';
 import {displayText} from './activity.mjs';
 import {Tasks} from './tasks.mjs';
 import {root,ip,local,remoteIp,permits,networks,plannedNetwork,commitNetwork,suspendNetwork,allocate,retire,publish,validateSettings,settings,save,fail as err} from './network.mjs';
-import {authorized,renew,forget,resetMode,changeTrust,pairing,decide,pairAction,requests} from './access.mjs';
+import {authorized,queuePermission,renew,forget,resetMode,changeTrust,pairing,decide,pairAction,requests} from './access.mjs';
 
 const initialCli=await detectCodex(settings.codexPath).catch(error=>({ok:false,error:error.message}));
 let bridge=new Bridge(initialCli),switching=false,creating=0;
@@ -20,8 +20,10 @@ const streams=new Set();
 let listener,warning='',changing=false;
 const address=host=>host?'http://'+host+':'+listener.port+'/':'';
 const localUrl=()=> 'http://'+local+':'+listener.port+'/';
-const count=()=>bridge.active.size+bridge.starting.size+tasks.busy.size+creating;
+const count=()=>bridge.active.size+bridge.starting.size+tasks.busy.size+creating+
+  [...tasks.queued.values()].filter(item=>item.state!=='held').length;
 function kick(mode){
+  tasks.revokeQueue(mode);
   for(const res of streams){
     const host=res.socket?.localAddress;
     if(host!==local&&(!mode||host===(mode==='remote'?remoteIp:ip)))res.end();
@@ -40,7 +42,7 @@ const headers = {
   'Permissions-Policy':'camera=(), microphone=(), geolocation=()'
 };
 
-for(const key of ['settings.css','settings.js','surface.css','insets.css','controls.js','progress.js'])files.set('/'+key,[key,key.endsWith('.css')?'text/css':'text/javascript']);
+for(const key of ['settings.css','settings.js','surface.css','insets.css','controls.js','progress.js','connection.js'])files.set('/'+key,[key,key.endsWith('.css')?'text/css':'text/javascript']);
 function json(res, status, data) {
   res.writeHead(status, {...headers, 'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(data));
@@ -83,10 +85,14 @@ function broadcast(event) {
 let tasks=new Tasks(bridge,broadcast);
 setInterval(()=>{
   for(const res of streams){
-    if(!allowed(res.req)||!authorized(res.req))res.end();
-    else res.write(': online\n\n');
+    if(res.destroyed||res.writableEnded||!res.socket){streams.delete(res);continue;}
+    if(!allowed(res.req)||!authorized(res.req)){res.end();continue;}
+    if(res.writableLength>1024*1024){res.destroy();continue;}
+    // EventSource hides comment frames, so the client needs a named event to
+    // detect a connection that is still marked OPEN after a sleep or handover.
+    res.write('event: heartbeat\ndata: '+Date.now()+'\n\n');
   }
-},15000).unref();
+},10000).unref();
 function info(){
   const net=networks(),host=net.lanIp||net.remoteIp;
   return {name:'codeinbed',version:2,pid:process.pid,lan:!!host,networks:{...net,warning},port:listener.port,address:address(host),localUrl:localUrl(),
@@ -112,6 +118,7 @@ async function applyNetwork({mode,address:target}){
     listener=next;
     resetMode(mode);
     if(oldHost&&oldHost!==target){
+      tasks.revokeQueue(mode);
       for(const stream of streams)if(stream.socket?.localAddress===oldHost)stream.end();
     }
     if(next!==previous){
@@ -198,7 +205,7 @@ async function route(req,res){
       if(op==='forget'){await forget(kick);renew();return json(res,200,{ok:true});}
       if(op==='decide'){decide(b.id,b.allow===true);return json(res,200,{ok:true});}
       if(op==='stop'){
-        if(count()||changing)throw err(409,'请先等待网页正在执行的任务结束。');
+        if(count()||changing)throw err(409,'请先等待网页任务结束，或撤回排队消息。');
         res.once('finish',()=>setTimeout(close,50));
         return json(res,200,{ok:true});
       }
@@ -220,7 +227,16 @@ async function route(req,res){
   }
   if(get&&key==='/api/settings')return json(res,200,onPC?{...info(),onPC:true}:{onPC:false,port:listener.port,address:address(req.socket.localAddress),csrf});
   if(get&&key==='/api/events'){
+    const tab=new URL(req.url,'http://localhost').searchParams.get('tab');
+    if(tab&&/^[a-z0-9-]{10,64}$/.test(tab)){
+      for(const prior of streams)if(prior.tab===tab&&prior.socket?.localAddress===req.socket.localAddress&&prior.socket?.remoteAddress===req.socket.remoteAddress){
+        streams.delete(prior);prior.end();
+      }
+      res.tab=tab;
+    }
     if(streams.size>=30)throw err(429,'已连接的页面过多。');
+    req.socket.setKeepAlive(true,10000);
+    req.socket.setNoDelay(true);
     res.writeHead(200,{...headers,'Content-Type':'text/event-stream; charset=utf-8','Connection':'keep-alive','X-Accel-Buffering':'no'});
     res.write('retry: 2000\n: open\n\n');streams.add(res);
     res.on('close',()=>streams.delete(res));return;
@@ -239,11 +255,15 @@ async function route(req,res){
     creating++;
     try{return json(res,201,await tasks.create(await body(req)));}finally{creating--;}
   }
-  const match=key.match(/^\/api\/threads\/([a-zA-Z0-9_-]{1,100})(?:\/(send|stop|pause|resume|archive|trash|restore|fork|pin|unread))?$/);
+  const match=key.match(/^\/api\/threads\/([a-zA-Z0-9_-]{1,100})(?:\/(send|steer|queue|unqueue|stop|pause|resume|archive|trash|restore|fork|pin|unread))?$/);
   if(!match)throw err(404,'没有这个页面。');
   const [,id,action]=match;
   if(get&&!action)return json(res,200,await tasks.read(id));
-  if(post&&action)return json(res,200,await tasks.action(id,action,await body(req)));
+  if(post&&action){
+    const data=await body(req);
+    if(!authorized(req)||!allowed(req))throw err(401,'连接授权已变化，请重新配对。');
+    return json(res,200,await tasks.action(id,action,data,queuePermission(req)));
+  }
   throw err(405,'不支持该操作。');
 }
 function handle(req,res){

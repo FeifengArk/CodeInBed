@@ -52,6 +52,7 @@ export class Bridge extends EventEmitter {
 
   pending = new Map();
   active = new Map();
+  replies = new Map();
   steps = new LiveSteps();
   started = new Map();
   catalogs = new Map();
@@ -85,7 +86,7 @@ export class Bridge extends EventEmitter {
       for (const req of this.pending.values()) req.reject(reason);
       this.pending.clear();
       for (const [id,turnId] of this.active) this.emit('event',{id,turnId,type:'error',status:'error',external:false,stoppable:false,text:reason.message});
-      this.active.clear(); this.loaded.clear(); this.releasing.clear(); this.drafts.clear(); this.latest.clear(); this.optimistic.clear();
+      this.active.clear(); this.replies.clear(); this.loaded.clear(); this.releasing.clear(); this.drafts.clear(); this.latest.clear(); this.optimistic.clear();
       this.earlyCompletions.clear(); this.probing.clear();this.started.clear();this.steps.threads.clear();this.catalogs.clear();
     };
     p.once('error',quit); p.once('exit',quit); p.stdin.once('error',quit);
@@ -100,7 +101,7 @@ export class Bridge extends EventEmitter {
         if (waiting) msg.error ? waiting.reject(new Error(clean(msg.error.message))) : waiting.resolve(msg.result);
       }
     });
-    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.1.0'},capabilities:{experimentalApi:true,requestAttestation:false}})
+    this.ready = this.rpc('initialize',{clientInfo:{name:'codeinbed',title:'CodeInBed',version:'1.2.0'},capabilities:{experimentalApi:true,requestAttestation:false}})
       .then(() => this.write({method:'initialized'})).catch(e => { if(this.child === p) this.close(); throw e; });
     return this.ready;
   }
@@ -152,7 +153,7 @@ export class Bridge extends EventEmitter {
   finish(id,turn) {
     if (this.active.has(id) && this.active.get(id) !== turn.id) return;
     if (this.latest.get(id)?.terminal && this.latest.get(id).turnId === turn.id) return;
-    this.active.delete(id);
+    this.active.delete(id);this.replies.delete(id);
     const status = statusOf(turn);
     const startedAt=turn.startedAt||this.started.get(id);
     this.latest.set(id,{turnId:turn.id,status,external:false,terminal:true,updatedAt:Math.floor(Date.now()/1000),startedAt,durationMs:turn.durationMs??(startedAt?Math.max(0,Date.now()-startedAt*1000):null)});
@@ -181,7 +182,18 @@ export class Bridge extends EventEmitter {
       this.loaded.delete(id);
       if (this.active.has(id)) this.finish(id,{id:this.active.get(id),status:'failed',error:{message:'会话已关闭，请刷新检查任务。'}});
     } else if (!this.active.has(id) || (p.turnId && p.turnId !== this.active.get(id))) return;
-    else if (method === 'item/agentMessage/delta') emit('delta',{text:p.delta,itemId:p.itemId});
+    else if (method === 'item/agentMessage/delta') {
+      // Retain only the active public reply. A resumed browser may have slept
+      // through deltas which are not yet present in the saved history.
+      const previous=this.replies.get(id);
+      const part=previous?.itemId===p.itemId&&previous?previous:{turnId:this.active.get(id),itemId:p.itemId,text:''};
+      if(!part.truncated){
+        if(part.text.length+p.delta.length>256000){part.truncated=true;part.text='';}
+        else part.text+=p.delta;
+      }
+      this.replies.set(id,part);
+      emit('delta',{text:p.delta,itemId:p.itemId});
+    }
     else if (method === 'error') emit('activity',{text:clean(p.error?.message) || 'Codex 返回错误'});
     else {
       const step=this.steps.update(method,p);
@@ -367,7 +379,7 @@ export class Bridge extends EventEmitter {
     if (before && before === this.active.get(id) && before === last?.id && !unfinished(last) && thread.status?.type !== 'active') {
       this.finish(id,last);
     } else if (!this.active.has(id) && !this.starting.has(id) && prior === this.latest.get(id)) {
-      const external = thread.status?.type === 'active' || unfinished(last,thread.updatedAt);
+      const external = thread.status?.type === 'active' || (unfinished(last,thread.updatedAt) && !(this.loaded.has(id) && thread.status?.type==='idle' && last?.status==='interrupted'));
       // Do not let a late history snapshot supersede a completion event.
       if (!(prior?.terminal && prior.turnId === last?.id && external)) {
         this.latest.set(id,{turnId:last?.id ?? null,status:external ? 'running' : statusOf(last),external,updatedAt:thread.updatedAt,startedAt:last?.startedAt,durationMs:last?.durationMs});
@@ -393,6 +405,12 @@ export class Bridge extends EventEmitter {
       if(i!==-1)history[i]=step;
       else if(!step.omit)history.push(step);
     }
+    const reply=this.replies.get(id);
+    if(reply?.text&&reply.turnId===result.turnId){
+      const saved=history.find(m=>m.role==='assistant'&&m.itemId===reply.itemId&&m.turnId===reply.turnId);
+      if(!saved)history.push({role:'assistant',...reply,streaming:true});
+      else if(reply.text.startsWith(saved.text)){saved.text=reply.text;saved.streaming=true;}
+    }
     return {...result,messages:history,hasEarlier:!!items.nextCursor || !!page.nextCursor};
   }
   async create(cwd,model,projectId) {
@@ -416,6 +434,7 @@ export class Bridge extends EventEmitter {
     if(forSend && last?.status==='interrupted' && unfinished(last)){
       const {thread}=await this.rpc('thread/read',{threadId:id,includeTurns:false});
       if(thread.status?.type==='active')throw busyError();
+      if(this.loaded.has(id)&&thread.status?.type==='idle')return;
       updatedAt=thread.updatedAt;
     }
     if (unfinished(last,updatedAt)) throw busyError();
@@ -452,7 +471,20 @@ export class Bridge extends EventEmitter {
     this.catalogs.set(cwd,{data,at:Date.now()});
     return data;
   }
-  async send(id,text,model,effort,tools=[]) {
+  async steer(id,turnId,text){
+    if(!turnId||this.active.get(id)!==turnId)throw conflict('任务已经切换，未追加指令。请核对最新状态。');
+    const result=await this.rpc('turn/steer',{threadId:id,expectedTurnId:turnId,
+      input:[{type:'text',text,text_elements:[]}]});
+    if(result.turnId!==turnId)throw conflict('任务状态已变化，请先核对对话。');
+    this.emit('event',{type:'updated',id});
+    return {ok:true,turnId};
+  }
+  async latestTurn(id){
+    await this.start();
+    const {data}=await this.rpc('thread/turns/list',{threadId:id,limit:1,sortDirection:'desc',itemsView:'notLoaded'});
+    return data[0];
+  }
+  async send(id,text,model,effort,tools=[],followup=null) {
     await this.start();
     await this.guardIdle(id,true);
     if (this.active.has(id) || this.starting.has(id)) throw conflict('该会话正在工作，请等待任务结束。');
@@ -461,13 +493,14 @@ export class Bridge extends EventEmitter {
     this.started.set(id,Math.floor(Date.now()/1000));
     this.latest.delete(id);
     this.earlyCompletions.set(id,new Map());
+    let submitting=false;
     try {
       if (!this.loaded.has(id)) {
         const resume=()=>this.rpc('thread/resume',{threadId:id,excludeTurns:true,model:model || undefined,...policy});
         let response;
         try{response=await resume();}
         catch(error){
-          if(!writerBusy(error))throw error;
+          if(followup||!writerBusy(error))throw error;
           // Retry acquisition once after a handoff. Never replay turn/start.
           await wait(450);
           response=await resume();
@@ -476,6 +509,16 @@ export class Bridge extends EventEmitter {
         if(response?.thread?.status?.type==='active')throw busyError();
       }
       const draft = this.drafts.get(id);
+      if(followup){
+        // A desktop user may have started a newer turn while the writer was busy.
+        const latest=await this.latestTurn(id);
+        if(latest?.id!==followup.turnId||latest.status!=='completed'||!followup.canStart()){
+          this.release(id);
+          throw conflict('原任务或配对状态已变化，未发送排队消息。');
+        }
+        followup.onStart();
+      }
+      submitting=true;
       const {turn} = await this.rpc('turn/start',{threadId:id,cwd:draft?.cwd,input:[{type:'text',text,text_elements:[]},...tools],model:model || undefined,effort:effort || undefined,summary:'auto',approvalPolicy:'on-request',sandboxPolicy});
       if (draft) this.optimistic.set(id,{...draft,draft:false,title:text.replace(/\s+/g,' ').trim().slice(0,100),updatedAt:Math.floor(Date.now()/1000)});
       this.drafts.delete(id);
@@ -491,8 +534,9 @@ export class Bridge extends EventEmitter {
         this.started.delete(id);
         if(writerBusy(error)||error.code==='THREAD_WRITER_BUSY'){
           this.release(id);
-          throw busyError();
+          throw Object.assign(busyError(),{waitingForWriter:!submitting});
         }
+        if(followup&&!submitting)this.release(id);
       }
       throw error;
     } finally { this.starting.delete(id); this.earlyCompletions.delete(id); }

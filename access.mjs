@@ -120,12 +120,18 @@ async function channel(mode){
     if(current.decision==='yes')return grant(res,kick);
     return {waiting:true};
   }
-  return {authorized,renew,forget,changeTrust,requests,pairing,decide,pairAction,
+  function permission(req){
+    const fingerprint=digest(cookie(req,'bedside')),snapshot=epoch;
+    return {scope:mode,permitted:()=>snapshot===epoch&&trusted()&&fingerprint===paired};
+  }
+  return {authorized,permission,renew,forget,changeTrust,requests,pairing,decide,pairAction,
     reset(){epoch++;pending.clear();renew();}};
 }
 const channels={lan:await channel('lan'),remote:await channel('remote')};
 const select=req=>remoteIp&&req.socket.localAddress===remoteIp?channels.remote:channels.lan;
 export const authorized=req=>select(req).authorized(req);
+export const queuePermission=req=>req.socket.localAddress===local&&req.socket.remoteAddress===local
+  ?{scope:'pc',permitted:()=>true}:select(req).permission(req);
 export const pairAction=(req,res,key,kick)=>select(req).pairAction(req,res,key,kick);
 export const pairing=(address,mode='lan')=>channels[mode].pairing(address);
 export const requests=()=>Object.values(channels).flatMap(c=>c.requests());
