@@ -43,15 +43,16 @@ export function watchEvents({event,port,connected,disconnected},env=window){
   }
   function resume(){
     if(!visible())return;
-    if(!restoring&&source&&Date.now()-pulse<1200)return;
+    // A single wake can emit resume, visibilitychange and pageshow before
+    // the first connection attempt has finished.
+    if(source&&Date.now()-pulse<1200)return;
     restoring=true;attempt=0;open();
   }
   function sleep(){restoring=true;detach();}
   function visibility(){doc.hidden?sleep():resume();}
   function pageshow(e){if(e.persisted)resume();}
-  function online(){if(visible()){restoring=true;resume();}}
-  const handlers=[[doc,'visibilitychange',visibility],[env,'pagehide',sleep],[env,'pageshow',pageshow],
-    [env,'online',online],[env,'offline',drop]];
+  const handlers=[[doc,'visibilitychange',visibility],[doc,'freeze',sleep],[doc,'resume',resume],
+    [env,'pagehide',sleep],[env,'pageshow',pageshow],[env,'online',resume],[env,'offline',drop]];
   for(const [target,name,cb] of handlers)target.addEventListener(name,cb);
   const watchdog=env.setInterval(()=>{
     if(!visible())return;

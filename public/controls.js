@@ -150,7 +150,7 @@ export function confirmAction(title,detail,yes,danger=false){
 export function toolChooser({getDir,load,toast,onChange}){
   const trigger=get('toolBtn'),rack=get('selectedTools');
   let chosen=[],currentDir='',cache=[],lastLoad=0;
-  function render(){
+  function render(notify=true){
     rack.replaceChildren();
     for(const t of chosen){
       const remove=btn('picked-tool',t.label);
@@ -159,9 +159,9 @@ export function toolChooser({getDir,load,toast,onChange}){
       rack.append(remove);
     }
     rack.hidden=!chosen.length;
-    trigger.classList.toggle('has-tools',!!chosen.length);onChange?.();
+    trigger.classList.toggle('has-tools',!!chosen.length);if(notify)onChange?.();
   }
-  const set=items=>{chosen=[...(items||[])];render();};
+  const set=items=>{chosen=[...(items||[])];render(false);};
   trigger.onclick=async()=>{
     if(trigger.getAttribute('aria-expanded')==='true'){closeBox();return;}
     const box=make('section','tools-list');

@@ -8,6 +8,10 @@
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
 <link rel="stylesheet" href="/surface.css">
+<link rel="modulepreload" href="/connection.js">
+<link rel="modulepreload" href="/recovery.js">
+<link rel="modulepreload" href="/controls.js">
+<link rel="modulepreload" href="/progress.js">
 <script type="module" src="/app.js"></script>
 <script type="module" src="/settings.js"></script>
 <link rel="stylesheet" href="/insets.css">
@@ -126,7 +130,7 @@
 </div>
 <form id="composer">
 <div id="selectedTools" hidden></div>
-<textarea id="promptInput" rows="1" placeholder="给 Codex 发消息…" aria-label="消息内容"></textarea>
+<textarea id="promptInput" rows="1" autocomplete="off" placeholder="给 Codex 发消息…" aria-label="消息内容"></textarea>
 <div class="tools">
 <button type="button" id="toolBtn" title="插件和技能" aria-label="插件和技能" aria-expanded="false"><svg><use href="#extensionsIcon"/></svg><span>插件</span></button>
 <div class="option model"><select id="modelSelect" hidden aria-label="选择模型"><option>默认模型</option></select></div>

@@ -12,7 +12,8 @@ let scanned = /^#\d{8}$/.test(location.hash) ? location.hash.slice(1) : '';
 const requestedThread = /^#thread\/[a-zA-Z0-9_-]{1,100}$/.test(location.hash) ? location.hash : '';
 if (scanned) history.replaceState(null, '', '/');
 let mode;
-let busy = false;
+const remote=/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(location.hostname||'');
+let busy = false, checking = false;
 
 async function request(path, body) {
   const options = {cache:'no-store'};
@@ -20,7 +21,7 @@ async function request(path, body) {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
   });
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), remote ? 20000 : 10000);
   try {
     const res = await fetch(path, {...options, signal:controller.signal});
     const data = await res.json();
@@ -28,7 +29,7 @@ async function request(path, body) {
     return data;
   } catch (err) {
     if (err.status) throw err;
-    throw Error('暂时连不上电脑，请检查两台设备是否连接同一局域网。');
+    throw Error(remote?'暂时连不上电脑，请确认两台设备的 Tailscale 均已连接，电脑端已开启远程访问。':'暂时连不上电脑，请检查两台设备是否连接同一局域网。');
   } finally {
     clearTimeout(timeout);
   }
@@ -37,6 +38,12 @@ async function request(path, body) {
 function showError(text = '') {
   note.hidden = !text;
   note.textContent = text;
+}
+
+function enterChat() {
+  busy = true;
+  history.replaceState(null,'','/'+requestedThread);
+  location.reload();
 }
 
 function ready() {
@@ -70,8 +77,7 @@ async function connect() {
     }
     if (!data.ok) throw Error('未能确认连接，请重试。');
     button.textContent = '连接成功';
-    history.replaceState(null,'','/'+requestedThread);
-    location.reload();
+    enterChat();
   } catch (err) {
     ready();
     showError(err.message);
@@ -81,10 +87,32 @@ async function connect() {
 }
 
 async function loadMode() {
+  if (busy || checking || document.hidden) return;
+  checking = true;
   showError();
   button.disabled = true;
   try {
-    mode = await request('/pair/mode');
+    const flags=document.documentElement?.dataset;
+    // A navigation from another app can omit the Strict cookie. A request
+    // from this document checks the same browser again before prompting.
+    // The PIN endpoint already does that check on a direct QR scan.
+    mode = scanned && flags?.pairCode==='true' && ['true','false'].includes(flags?.remember)
+      ? {pairCode:true,remember:flags.remember==='true'}
+      : await request('/pair/mode');
+    if (mode.paired) return enterChat();
+    if (mode.paired===false) {
+      // An explicit same-origin denial also retires data left by a closed tab.
+      for (const key of ['localStorage','sessionStorage']) {
+        try {
+          const store=window[key];
+          for(let i=store.length-1;i>=0;i--){
+            const name=store.key(i);
+            if(name?.startsWith('bedside.resume.v1.'))store.removeItem(name);
+          }
+        } catch {}
+      }
+    }
+    if(!mode.pairCode)scanned='';
     ready();
     if (mode.pairCode && scanned) {
       input.value = scanned;
@@ -93,15 +121,20 @@ async function loadMode() {
     }
   } catch (err) {
     guide.textContent = '未能获取连接方式。';
+    mode = null;
     showError(err.message);
     button.textContent = '重新连接';
     button.hidden = button.disabled = false;
-  }
+  } finally { checking = false; }
 }
 
 form.addEventListener('submit', event => {
   event.preventDefault();
+  if (checking) return;
   if (mode) connect();
   else loadMode();
 });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadMode(); });
+window.addEventListener('pageshow', e => { if (e.persisted) loadMode(); });
+window.addEventListener('online', loadMode);
 loadMode();

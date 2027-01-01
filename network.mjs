@@ -133,6 +133,7 @@ export async function allocate(handler,prefs,old,hosts=[local,ip,remoteIp].filte
         const existing=reuse.find(s=>s.address()?.address===host);
         if(existing){servers.push(existing);continue;}
         const server=http.createServer({maxHeaderSize:16384,requestTimeout:20000},handler);
+        server.keepAliveTimeout=35000; // Reuse the connection across the 5–20 s refresh interval.
         await listen(server,host,candidate);servers.push(server);
       }
       return {port:candidate,servers};

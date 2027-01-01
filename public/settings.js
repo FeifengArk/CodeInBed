@@ -57,6 +57,7 @@ dialog.innerHTML=`
       <h3>此浏览器</h3>
       <label class="bsRow"><span>回车键操作</span><select id="bsEnter"><option value="auto">电脑发送，手机换行</option><option value="send">发送消息</option><option value="newline">换行</option></select></label>
       <label class="bsRow"><span>自动跟随新回复</span><input id="bsFollow" type="checkbox" role="switch"></label>
+      <label class="bsRow" id="bsRestoreRow" hidden><span>恢复草稿和阅读位置<small>电脑记住此手机时，草稿和插件选择在本机保留 7 天。关闭并保存会清除本机恢复记录。</small></span><input id="bsRestore" type="checkbox" role="switch"></label>
       <p class="bsTip" id="bsPhoneNote" hidden>配对方式和端口由电脑端管理。更换浏览器后可能需要重新连接。</p>
     </div>
     <div class="bsBottom"><span id="bsNote" role="status"></span><button type="submit" id="bsSave">保存设置</button></div>
@@ -129,6 +130,7 @@ $('settingsBtn').onclick=async()=>{
   window.dispatchEvent(new Event('bedside:close-drawer'));
   $('bsNote').textContent='';$('bsSave').disabled=true;
   $('bsEnter').value=pref('enterMode')||'auto';$('bsFollow').checked=pref('follow')!=='no';
+  $('bsRestoreRow').hidden=pc;$('bsRestore').checked=pref('restore')!=='no';
   $('bsPort').disabled=!pc;$('bsPhoneNote').hidden=pc;
   syncEnter();closeBox();$('bsGuide').open=false;dialog.showModal();dialog.querySelector('.bsBody').scrollTop=0;
   try{
@@ -169,6 +171,10 @@ $('bsForm').onsubmit=async e=>{
     localStorage.setItem('bedside.scale',$('bsSize').value);
     localStorage.setItem('bedside.enterMode',$('bsEnter').value);
     localStorage.setItem('bedside.follow',$('bsFollow').checked?'yes':'no');
+    if(!info.onPC&&$('bsRestore').checked!==(pref('restore')!=='no')){
+      localStorage.setItem('bedside.restore',$('bsRestore').checked?'yes':'no');
+      window.dispatchEvent(new Event('bedside:restore'));
+    }
     if(result&&result.port!==Number(location.port)){
       if(document.getElementById('composer')){
         dialog.close();

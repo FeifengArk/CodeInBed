@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {copyFile,mkdir,mkdtemp,readFile,readdir,rm,utimes,writeFile} from 'node:fs/promises';
-import {execFile} from 'node:child_process';
+import {execFile,fork} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {once} from 'node:events';
 import {promisify} from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
@@ -146,6 +148,130 @@ test('重启后不再显示已超过 30 天的配对记录',async t=>{
   await utimes(file,past,past);
   const access=await load('access.mjs');
   assert.equal((await access.pairing('')).paired,false);
+});
+
+test('手机切换记住设置时同步 Cookie，重启沿用原配对和到期时间，撤销后旧请求不能续写',async t=>{
+  const {load,runtime,dir}=await fixture(t);
+  const host='10.23.8.5',origin='http://'+host+':47831';
+  t.mock.method(os,'networkInterfaces',()=>({home:[nic(host)]}));
+  await writeFile(path.join(runtime,'lan.json'),JSON.stringify({address:host}));
+  const net=await load('network.mjs'),access=await load('access.mjs');
+  const day=86400000,start=Date.now();
+  let now=start;
+  t.mock.method(Date,'now',()=>now);
+  const record=()=>({setHeader(name,value){assert.equal(name,'Set-Cookie');this.value=value;}});
+  const noop=()=>{};
+  async function pair(api){
+    api.renew();
+    const {code}=await api.pairing(origin+'/');
+    const req={socket:{localAddress:host,remoteAddress:'10.23.8.8'},url:'/api/threads',
+      headers:{host:host+':47831',origin,'content-type':'application/json'},
+      async *[Symbol.asyncIterator](){yield JSON.stringify({code});}};
+    const res=record();
+    await api.pairAction(req,res,'/pair',noop);
+    assert.match(res.value,/^bedside=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=2592000$/);
+    req.headers.cookie=res.value.split(';')[0];
+    return req;
+  }
+  const req=await pair(access);
+  const scope=access.recoveryScope(req),file=path.join(runtime,'device.sha256');
+  assert.match(scope,/^[a-f0-9]{32}$/);
+  assert.ok(!(await readFile(file,'utf8')).includes(scope)&&!req.headers.cookie.includes(scope));
+  assert.equal(access.recoveryScope({...req,headers:{cookie:'bedside='+scope}}),null);
+  const pc={socket:{localAddress:net.local,remoteAddress:net.local},headers:{}};
+  assert.equal(access.recoveryScope(pc),'');
+  const pcRes=record();access.syncCookie(pc,pcRes);assert.equal(pcRes.value,undefined);
+  async function toggle(remember){
+    const old={...net.settings};
+    net.settings.remember=remember;
+    await access.changeTrust(old,noop);
+    const res=record();access.syncCookie(req,res);
+    assert.equal(res.value.split(';')[0],req.headers.cookie);
+    return res.value;
+  }
+  now=start+day;
+  assert.match(await toggle(false),/; HttpOnly; SameSite=Strict$/);
+  assert.equal(access.recoveryScope(req),'');
+  assert.equal(await readFile(file,'utf8'),'');
+  now=start+4*day;
+  assert.match(await toggle(true),/; Max-Age=2246400$/);
+  assert.equal(access.recoveryScope(req),scope);
+  now=start+5*day;
+  const again=await import(pathToFileURL(path.join(dir,'access.mjs')).href+'?restart');
+  assert.equal(again.recoveryScope(req),scope);
+  const restored=record();again.syncCookie(req,restored);
+  const remaining=Number(/; Max-Age=(\d+)$/.exec(restored.value)[1]);
+  assert.ok(remaining<=25*86400&&remaining>=25*86400-1);
+  const next=await pair(again);
+  assert.notEqual(again.recoveryScope(next),scope);
+  assert.equal(again.recoveryScope(req),null);
+  const late=record();again.syncCookie({...req,url:'/'},late);assert.equal(late.value,undefined);
+  now=start+30*day;
+  assert.equal(access.recoveryScope(req),null);
+  assert.equal(again.authorized(next),true);
+  await again.forget(noop);
+  assert.equal(again.recoveryScope(next),null);
+});
+
+test('模拟手机的配对状态只属于当前请求，页面、启动接口和 304 返回相同恢复标识',{timeout:15000},async t=>{
+  const {dir,runtime}=await fixture(t);
+  await mkdir(path.join(dir,'public'));
+  for(const name of ['server.mjs','activity.mjs','updates.mjs','public/index.html','public/recovery.js'])
+    await copyFile(path.join(root,name),path.join(dir,name));
+  const stub=(file,source)=>writeFile(path.join(dir,file),source);
+  await stub('codex-path.mjs','export const cleanPath=x=>x, detectCodex=async()=>({ok:true});');
+  await stub('bridge.mjs','export class Bridge {close(){}}');
+  await stub('tasks.mjs','export class Tasks {list(){return {threads:[]};}}');
+  // Use loopback exclusively, treating the test client as a phone. No CLI or real network.
+  await copyFile(path.join(dir,'network.mjs'),path.join(dir,'base.mjs'));
+  await stub('network.mjs',`
+    import http from 'node:http';
+    export * from './base.mjs';
+    export const local='127.0.0.2';
+    export async function allocate(handle){
+      const server=http.createServer(handle);
+      await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
+      return {port:server.address().port,servers:[server]};
+    }
+    export async function publish(port){process.send(port);return '';}
+  `);
+  const token='b'.repeat(64),saved=createHash('sha256').update(token).digest('hex');
+  await writeFile(path.join(runtime,'device.sha256'),saved);
+  const server=fork('server.mjs',['--local'],{cwd:dir,windowsHide:true,execArgv:[]});
+  const exited=once(server,'exit');
+  try{
+    const [port]=await Promise.race([once(server,'message'),exited.then(()=>{throw Error('模拟服务未启动');})]);
+    const get=(url,cookie=token,headers={})=>fetch('http://127.0.0.1:'+port+url,{
+      headers:{cookie:'bedside='+cookie,...headers},redirect:'error',signal:AbortSignal.timeout(3000)
+    });
+    for(const paired of [false,true]){
+      const response=await get('/pair/mode',paired?token:'unpaired');
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.deepEqual(await response.json(),{paired,pairCode:true,remember:true});
+    }
+    assert.equal((await get('/recovery.js','unpaired')).status,401);
+    assert.equal((await get('/recovery.js')).status,200);
+    const page=await get('/'),html=await page.text();
+    assert.equal(page.headers.get('cache-control'),'no-store');
+    assert.match(page.headers.get('set-cookie'),/; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
+    const scope=html.match(/<html [^>]*data-recovery-scope="([a-f0-9]{32})"/)?.[1];
+    assert.ok(scope&&!html.includes(token)&&!html.includes(saved));
+    const bootstrap=await (await get('/api/bootstrap')).json();
+    assert.equal(bootstrap.recoveryScope,scope);
+    const list=await get('/api/threads');
+    assert.equal(list.headers.get('x-recovery-scope'),scope);
+    const headers={'If-None-Match':list.headers.get('etag')};
+    const same=await get('/api/threads',token,headers);
+    assert.equal(same.status,304);
+    assert.equal(same.headers.get('x-recovery-scope'),scope);
+    const denied=await get('/api/threads',scope,headers);
+    assert.equal(denied.status,401);
+    assert.equal(denied.headers.get('x-recovery-scope'),null);
+    assert.equal(denied.headers.get('set-cookie'),null);
+  }finally{
+    if(server.exitCode===null)server.kill();
+    await exited;
+  }
 });
 
 test('局域网使用真实掩码，远程只识别 Tailscale 网卡，两个入口分别校验配对',async t=>{

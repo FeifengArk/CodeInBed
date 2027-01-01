@@ -1,5 +1,6 @@
 import path from 'node:path';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
+import {gzip} from 'node:zlib';
 import {readFile} from 'node:fs/promises';
 import {getUpdates} from './updates.mjs';
 import {Bridge} from './bridge.mjs';
@@ -7,7 +8,7 @@ import {cleanPath,detectCodex} from './codex-path.mjs';
 import {displayText} from './activity.mjs';
 import {Tasks} from './tasks.mjs';
 import {root,ip,local,remoteIp,permits,networks,plannedNetwork,commitNetwork,suspendNetwork,allocate,retire,publish,validateSettings,settings,save,fail as err} from './network.mjs';
-import {authorized,queuePermission,renew,forget,resetMode,changeTrust,pairing,decide,pairAction,requests} from './access.mjs';
+import {authorized,recoveryScope,syncCookie,queuePermission,renew,forget,resetMode,changeTrust,pairing,decide,pairAction,requests} from './access.mjs';
 
 const initialCli=await detectCodex(settings.codexPath).catch(error=>({ok:false,error:error.message}));
 let bridge=new Bridge(initialCli),switching=false,creating=0;
@@ -42,10 +43,84 @@ const headers = {
   'Permissions-Policy':'camera=(), microphone=(), geolocation=()'
 };
 
-for(const key of ['settings.css','settings.js','surface.css','insets.css','controls.js','progress.js','connection.js'])files.set('/'+key,[key,key.endsWith('.css')?'text/css':'text/javascript']);
-function json(res, status, data) {
-  res.writeHead(status, {...headers, 'Content-Type':'application/json; charset=utf-8'});
-  res.end(JSON.stringify(data));
+for(const key of ['settings.css','settings.js','surface.css','insets.css','controls.js','progress.js','connection.js','recovery.js'])files.set('/'+key,[key,key.endsWith('.css')?'text/css':'text/javascript']);
+// Only public application assets are reusable across navigations. Restarting
+// the service invalidates the whole module graph, including relative imports.
+const assetVersion=randomBytes(8).toString('hex');
+const asset=name=>readFile(path.join(root,'public',name),'utf8');
+function acceptsGzip(value=''){
+  const offered=value.toLowerCase().split(',').map(part=>part.trim().split(/\s*;\s*/));
+  const match=offered.find(([coding])=>coding==='gzip')||offered.find(([coding])=>coding==='*');
+  return !!match&&(!match[1]||/^q=(?:1(?:\.0{0,3})?|0\.[0-9]{1,3})$/.test(match[1])&&Number(match[1].slice(2))>0);
+}
+function respond(res,status,type,body,extra={},compress=true,scope){
+  const bytes=Buffer.from(body);
+  const fields={...headers,'Content-Type':type+'; charset=utf-8','Vary':'Accept-Encoding',...extra};
+  const unchanged=extra.ETag&&res.req.headers['if-none-match']===extra.ETag;
+  const send=(data,encoding={})=>{
+    if(res.destroyed||res.writableEnded)return;
+    if(scope!==undefined){
+      // The grant may have changed while Codex or gzip was working. Never
+      // overwrite a newer pairing with a late response from an old request.
+      const current=recoveryScope(res.req);
+      if(current===null)return json(res,401,{error:'请先连接电脑。'});
+      if(current!==scope)return json(res,409,{error:'配对设置已变化，请刷新页面。'});
+      syncCookie(res.req,res);
+    }
+    if(unchanged){
+      res.writeHead(304,fields);
+      return res.end();
+    }
+    res.writeHead(status,{...fields,...encoding,'Content-Length':data.length});
+    res.end(data);
+  };
+  if(unchanged||!compress||bytes.length<1024||!acceptsGzip(res.req.headers['accept-encoding']))return send(bytes);
+  gzip(bytes,{level:4},(error,out)=>{
+    if(error||out.length>=bytes.length)return send(bytes);
+    send(out,{'Content-Encoding':'gzip'});
+  });
+}
+function json(res,status,data){
+  const route=res.req.url.split('?')[0];
+  const read=status===200&&res.req.method==='GET'&&route.startsWith('/api/')&&!route.startsWith('/api/local/');
+  const extra={};
+  let scope;
+  if(read&&(route==='/api/bootstrap'||route==='/api/threads')){
+    scope=recoveryScope(res.req);
+    if(route==='/api/bootstrap')data={...data,recoveryScope:scope};
+    else extra['X-Recovery-Scope']=scope;
+  }
+  const body=JSON.stringify(data);
+  // Authenticate and read the latest state before comparing client validators.
+  if(read&&/^\/api\/(?:threads(?:\/[\w-]+)?|trash)$/.test(route)){
+    extra.ETag='W/"'+createHash('sha256').update(body).digest('base64url')+'"';
+  }
+  return respond(res,status,'application/json',body,extra,read,scope);
+}
+async function page(res,name,type,version){
+  let data=await asset(name);
+  const extra={};
+  let scope;
+  if(name==='pair.html'){
+    // Avoid two extra round trips before an unpaired phone can enter its PIN.
+    // Only include the public mode flags. The PIN stays on the computer.
+    const [style,insets,script,icon]=await Promise.all(['style.css','insets.css','pair.js','bedside.svg'].map(asset));
+    const nonce=randomBytes(18).toString('base64');
+    extra['Content-Security-Policy']=headers['Content-Security-Policy'].replace(/(style|script)-src 'self'/g,"$& 'nonce-"+nonce+"'");
+    data=data.replace('<html lang="zh-CN">','<html lang="zh-CN" data-pair-code="'+settings.pairCode+'" data-remember="'+settings.remember+'">')
+      .replaceAll('/bedside.svg','data:image/svg+xml;base64,'+Buffer.from(icon).toString('base64'))
+      .replace('<link rel="stylesheet" href="/style.css">',()=>'<style nonce="'+nonce+'">'+style+'</style>')
+      .replace('<link rel="stylesheet" href="/insets.css">',()=>'<style nonce="'+nonce+'">'+insets+'</style>')
+      .replace('<script type="module" src="/pair.js"></script>',()=>'<script type="module" nonce="'+nonce+'">'+script+'</script>');
+  }else if(name==='index.html'){
+    scope=recoveryScope(res.req);
+    data=data.replace('<html lang="zh-CN">','<html lang="zh-CN" data-recovery-scope="'+scope+'">');
+    data=data.replace(/(href|src)="(\/[\w-]+\.(?:js|css|svg))"/g,'$1="$2?v='+assetVersion+'"');
+  }else if(version===assetVersion&&files.has('/'+name)){
+    extra['Cache-Control']='private, max-age=86400, immutable';
+    if(name.endsWith('.js'))data=data.replace(/(from ['"]\.\/[\w-]+\.js)(['"])/g,'$1?v='+assetVersion+'$2');
+  }
+  return respond(res,200,type,data,extra,true,scope);
 }
 function allowed(req) {
   const remote = req.socket.remoteAddress;
@@ -173,7 +248,7 @@ async function applySettings(body){
 }
 async function route(req,res){
   if(!allowed(req))throw err(403,'仅允许从本机、指定局域网或已启用的 Tailscale 私网直接访问。');
-  const key=new URL(req.url,'http://localhost').pathname;
+  const url=new URL(req.url,'http://localhost'),key=url.pathname;
   const get=req.method==='GET',post=req.method==='POST';
   const onPC=req.socket.localAddress===local&&req.socket.remoteAddress===local;
   if(get&&key==='/disclaimer'){
@@ -213,18 +288,14 @@ async function route(req,res){
   }
   if(!onPC&&(key.startsWith('/api/local/')||localFiles.has(key)))throw err(401,'请在电脑上管理配对。');
   const paired=authorized(req);
+  if(get&&key==='/pair/mode')return json(res,200,{paired,pairCode:settings.pairCode,remember:settings.remember});
   if(!paired){
-    if(get&&key==='/pair/mode')return json(res,200,{pairCode:settings.pairCode,remember:settings.remember});
     if(post&&['/pair','/pair/request','/pair/check'].includes(key))return json(res,200,await pairAction(req,res,key,kick));
     if(!get||!['/','/style.css','/insets.css','/pair.js','/bedside.svg'].includes(key))throw err(401,'请先连接电脑。');
   }
   if(paired&&post&&key.startsWith('/pair'))return json(res,200,{ok:true});
   const file=(!paired&&key==='/')?['pair.html','text/html']:key==='/pair.js'?['pair.js','text/javascript']:files.get(key)||(onPC&&localFiles.get(key));
-  if(get&&file){
-    const [name,type]=file;
-    const data=await readFile(path.join(root,'public',name));
-    res.writeHead(200,{...headers,'Content-Type':type+'; charset=utf-8'});return res.end(data);
-  }
+  if(get&&file)return page(res,...file,url.searchParams.get('v'));
   if(get&&key==='/api/settings')return json(res,200,onPC?{...info(),onPC:true}:{onPC:false,port:listener.port,address:address(req.socket.localAddress),csrf});
   if(get&&key==='/api/events'){
     const tab=new URL(req.url,'http://localhost').searchParams.get('tab');

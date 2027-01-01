@@ -50,3 +50,13 @@ playwright-report/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Android build and signing artifacts
+*.apk
+*.apk.sha256
+*.class
+*.idsig
+*.jks
+*.keystore
+*.dpapi
+android/build/

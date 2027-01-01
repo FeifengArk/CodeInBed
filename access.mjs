@@ -5,12 +5,13 @@ import QRCode from 'qrcode';
 import {local,settings,lan,remoteIp,runtime,fail} from './network.mjs';
 
 const digest=s=>createHash('sha256').update(s).digest('hex');
+const onPC=req=>req.socket.localAddress===local&&req.socket.remoteAddress===local;
 async function channel(mode){
   let epoch=0;
   const deviceFile=path.join(runtime,mode==='remote'?'remote-device.sha256':'device.sha256');
   const rememberSeconds=30*24*60*60;
   const pending=new Map();
-  let paired='',pairedUntil=0;
+  let paired='',pairedUntil=0,cookieChanged=true;
   if(settings.remember){
     try{
       // Existing installations store only the digest. Its write time is the grant time.
@@ -20,6 +21,18 @@ async function channel(mode){
     }catch(e){if(e.code!=='ENOENT')throw e;}
   }
   const trusted=()=>!!paired&&pairedUntil>Date.now();
+  let writes=Promise.resolve();
+  function saveGrant(){
+    const saved=settings.remember&&trusted()?paired:'';
+    const granted=new Date(pairedUntil-rememberSeconds*1000);
+    // Revocation or a second grant may arrive while a previous write is pending.
+    const work=writes.then(async()=>{
+      await writeFile(deviceFile,saved,{mode:0o600});
+      if(saved)await utimes(deviceFile,granted,granted);
+    });
+    writes=work.catch(()=>{});
+    return work;
+  }
   let code='',expires=0,attempts=0;
   const valid=()=>!!code&&settings.pairCode&&Date.now()<expires&&attempts<10;
   function expire(){
@@ -27,9 +40,24 @@ async function channel(mode){
   }
   function cookie(req,key){return (req.headers.cookie||'').split(/;\s*/).find(p=>p.startsWith(key+'='))?.slice(key.length+1)||'';}
   function authorized(req){
-    if(req.socket.localAddress===local&&req.socket.remoteAddress===local)return true;
+    if(onPC(req))return true;
     const value=cookie(req,'bedside');
     return !!(value&&trusted()&&digest(value)===paired);
+  }
+  function recoveryScope(req){
+    if(!authorized(req))return null;
+    // A separate, non-authenticating namespace for this grant, stable across restarts.
+    return settings.remember&&!onPC(req)?digest('CodeInBed/recovery/v1/'+mode+'/'+paired).slice(0,32):'';
+  }
+  function setCookie(res,value){
+    const seconds=Math.max(0,Math.floor((pairedUntil-Date.now())/1000));
+    res.setHeader('Set-Cookie','bedside='+value+'; Path=/; HttpOnly; SameSite=Strict'+(settings.remember?'; Max-Age='+seconds:''));
+    cookieChanged=false;
+  }
+  function syncCookie(req,res){
+    if(onPC(req)||!authorized(req))return;
+    // A new page also repairs a missed settings change. Avoid a write on every poll.
+    if(cookieChanged||req.url.split('?')[0]!=='/api/threads')setCookie(res,cookie(req,'bedside'));
   }
   function renew(force=true){
     if(force||!valid()){
@@ -42,16 +70,13 @@ async function channel(mode){
   }
   async function forget(kick){
     epoch++;paired='';pairedUntil=0;pending.clear();kick(mode);
-    await writeFile(deviceFile,'',{mode:0o600});
+    await saveGrant();
   }
   async function changeTrust(old,kick){
     if(old.remember!==settings.remember){
       if(!trusted())paired='';
-      await writeFile(deviceFile,settings.remember?paired:'',{mode:0o600});
-      if(settings.remember&&paired){
-        const granted=new Date(pairedUntil-rememberSeconds*1000);
-        await utimes(deviceFile,granted,granted);
-      }
+      cookieChanged=true;
+      await saveGrant();
     }
     if(old.pairCode!==settings.pairCode){epoch++;pending.clear();}
     renew(old.pairCode!==settings.pairCode);
@@ -76,11 +101,13 @@ async function channel(mode){
   }
   async function grant(res,kick){
     const value=randomBytes(32).toString('hex');
-    paired=digest(value);
+    const granted=digest(value);
+    paired=granted;
     pairedUntil=Date.now()+rememberSeconds*1000;
     code='';pending.clear();kick(mode);
-    await writeFile(deviceFile,settings.remember?paired:'',{mode:0o600});
-    res.setHeader('Set-Cookie','bedside='+value+'; Path=/; HttpOnly; SameSite=Strict'+(settings.remember?'; Max-Age='+rememberSeconds:''));
+    await saveGrant();
+    if(paired!==granted||!trusted())throw fail(409,'连接授权已变化，请重新配对。');
+    setCookie(res,value);
     return {ok:true};
   }
   async function pairAction(req,res,key,kick){
@@ -124,13 +151,15 @@ async function channel(mode){
     const fingerprint=digest(cookie(req,'bedside')),snapshot=epoch;
     return {scope:mode,permitted:()=>snapshot===epoch&&trusted()&&fingerprint===paired};
   }
-  return {authorized,permission,renew,forget,changeTrust,requests,pairing,decide,pairAction,
+  return {authorized,recoveryScope,syncCookie,permission,renew,forget,changeTrust,requests,pairing,decide,pairAction,
     reset(){epoch++;pending.clear();renew();}};
 }
 const channels={lan:await channel('lan'),remote:await channel('remote')};
 const select=req=>remoteIp&&req.socket.localAddress===remoteIp?channels.remote:channels.lan;
 export const authorized=req=>select(req).authorized(req);
-export const queuePermission=req=>req.socket.localAddress===local&&req.socket.remoteAddress===local
+export const recoveryScope=req=>select(req).recoveryScope(req);
+export const syncCookie=(req,res)=>select(req).syncCookie(req,res);
+export const queuePermission=req=>onPC(req)
   ?{scope:'pc',permitted:()=>true}:select(req).permission(req);
 export const pairAction=(req,res,key,kick)=>select(req).pairAction(req,res,key,kick);
 export const pairing=(address,mode='lan')=>channels[mode].pairing(address);

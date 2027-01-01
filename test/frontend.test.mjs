@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
+import {createRecovery} from '../public/recovery.js';
 
 // Run the two standalone pairing pages without a browser, server or real device.
 async function loadPage(name, fetch, extra = {}) {
@@ -16,6 +17,7 @@ async function loadPage(name, fetch, extra = {}) {
     return nodes.get(id);
   };
   const document = {getElementById:get, querySelector:get, addEventListener() {}};
+  if(extra.flags)document.documentElement={dataset:extra.flags};
   const context = {document, window:{addEventListener() {}}, fetch,
     setInterval() {}, setTimeout, clearTimeout, AbortController, ...extra};
   await runInNewContext(source, context, {filename:name + '.js'});
@@ -70,7 +72,7 @@ test('手机扫码先移除地址栏中的配对码，再向电脑提交一次',
 
 // Run the chat module against an in-memory DOM and a scripted HTTP/SSE transport.
 // No browser package or running Codex instance is required for these tests.
-async function writerPage() {
+async function writerPage(storage={}) {
   const source=(await readFile(new URL('../public/app.js',import.meta.url),'utf8'))
     .replace(/^import .+$/gm,'').replace(/^start\(\);$/m,'');
   const noop=()=>{};
@@ -104,7 +106,8 @@ async function writerPage() {
       action?await api[action](body):rows[id];
     return {ok:data.status!==409,status:data.status===409?409:200,json:async()=>({...data})};
   };
-  const context={document,window:{addEventListener:noop},location:{hostname:'example.invalid',hash:''},
+  const context={document,window:{addEventListener:noop,...storage},location:{hostname:'example.invalid',hash:''},
+    createRecovery,AbortController,...storage,
     picker:()=>noop,toolChooser:()=>chooser,closeBox:noop,activityBar:noop,resetLog:noop,finishSteps:noop,
     Option:class{constructor(label,value){this.label=label;this.value=value;}},
     confirmAction:(...args)=>api.confirm(...args),setTimeout:noop,setInterval:noop,clearTimeout:noop,
@@ -264,6 +267,12 @@ test('手机唤醒、网络切换与静默断流重建单个连接，过期回�
   env.navigator.onLine=false;env.dispatchEvent(new Event('offline'));assert.ok(sockets.at(-1).closed);
   env.navigator.onLine=true;env.dispatchEvent(new Event('online'));sockets.at(-1).fire('open');
   assert.deepEqual(opens,[false,true,true,true]);
+  doc.dispatchEvent(new Event('freeze'));assert.equal(sockets.at(-1).closed,true);
+  const before=sockets.length;
+  doc.dispatchEvent(new Event('resume'));doc.dispatchEvent(new Event('visibilitychange'));
+  env.dispatchEvent(Object.assign(new Event('pageshow'),{persisted:true}));
+  assert.equal(sockets.length,before+1);
+  sockets.at(-1).fire('open');assert.deepEqual(opens,[false,true,true,true,true]);
   assert.equal(sockets.filter(s=>!s.closed).length,1);
   control.close();assert.equal(watchdog,null);assert.equal(timers.size,0);
 });
@@ -316,10 +325,11 @@ test('置顶快捷入口和原项目共用同一对话，默认折叠项目，�
   const ids=g=>items(g).childNodes.map(row=>row.childNodes[0].dataset.id).join(',');
   const [pins,first,second]=groups();
   assert.equal(groups().length,3);
-  assert.equal(ids(pins),'a');assert.equal(ids(first),'c,a');assert.equal(ids(second),'b');
+  assert.equal(ids(pins),'a');assert.equal(ids(first),'');assert.equal(ids(second),'');
   assert.ok(items(first).hidden&&items(second).hidden);
   assert.equal(items(pins).hidden,false);
-  head(first).onclick();p.context.list();
+  head(second).onclick();assert.equal(ids(second),'b');head(second).onclick();assert.equal(ids(second),'');
+  head(first).onclick();assert.equal(ids(first),'c,a');p.context.list();
   assert.equal(items(groups()[1]).hidden,false);
   p.get('searchInput').value='常用对话';p.context.list();
   assert.equal(groups().length,1);assert.equal(ids(groups()[0]),'a');
@@ -349,4 +359,138 @@ test('桌面插话与排队独立，直接引导要确认，已排队后再引�
     assert.equal(guide[0].body.key,'owned');assert.equal(guide[0].body.turnId,'pc-turn');
     assert.equal(p.get('promptInput').value,'');
   }
+});
+
+test('手机配对页使用内置的公开选项，扫码直接提交一次，关闭配对码时不自动申请',async()=>{
+  for(const pairCode of [true,false]){
+    const calls=[];
+    const {get}=await loadPage('pair',async(path,opts)=>{
+      calls.push([path,opts.body&&JSON.parse(opts.body)]);
+      return {ok:true,json:async()=>({ok:true,pairCode,remember:true,paired:false})};
+    },{flags:{pairCode:String(pairCode),remember:'true'},location:{hash:'#12345678',hostname:'100.65.0.2',reload(){}},history:{replaceState(){}}});
+    assert.deepEqual(calls,pairCode?[['/pair',{code:'12345678'}]]:[['/pair/mode',undefined]]);
+    assert.equal(get('code').hidden,!pairCode);
+    if(!pairCode)assert.equal(get('submit').textContent,'申请连接');
+  }
+});
+
+test('未变化的对话使用独立快照，切换对话和发送消息时不串用校验值',async()=>{
+  const {context}=await writerPage();
+  const sent=[];
+  context.fetch=async(path,opts)=>{
+    const tag=opts.headers?.['If-None-Match'];
+    sent.push([path,tag]);
+    if(tag)return {status:304,ok:false};
+    return {ok:true,status:200,headers:{get:()=>path+'-version'},json:async()=>({turns:[{text:'original'}]})};
+  };
+  const a='/api/threads/a',b='/api/threads/b';
+  (await context.api(a)).turns[0].text='edited';
+  assert.equal((await context.api(a)).turns[0].text,'original');
+  await context.api(b);
+  await context.api(b+'/send',{text:'next'});
+  await context.api(a);
+  assert.deepEqual(sent,[[a,undefined],[a,a+'-version'],[b,undefined],[b+'/send',undefined],[a,undefined]]);
+});
+
+function browserStorage(){
+  const data=new Map();
+  return {
+    get length(){return data.size;},key:i=>[...data.keys()][i],
+    getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,String(value)),removeItem:key=>data.delete(key)
+  };
+}
+const scope='1'.repeat(32);
+test('从外部打开对话时同源复核已有配对，保留任务链接并跳过配对表单',async()=>{
+  const events=[];
+  await loadPage('pair',async(path,opts)=>{
+    events.push([path,opts.cache,opts.method]);
+    return {ok:true,json:async()=>({paired:true,pairCode:true,remember:true})};
+  },{flags:{pairCode:'true',remember:'true'},location:{hash:'#thread/abc-12',reload:()=>events.push('reload')},
+    history:{replaceState:(_,title,url)=>events.push(url)}});
+  assert.deepEqual(events,[['/pair/mode','no-store',undefined],'/#thread/abc-12','reload']);
+});
+
+test('回收后按配对和对话恢复草稿、插件、阅读位置，同标签页快照须经电脑复核',async()=>{
+  const storage={localStorage:browserStorage(),sessionStorage:browserStorage()};
+  const first=await writerPage(storage);
+  first.context.configureRecovery(scope);
+  first.write('  第一条\n',[first.plugin]);first.get('promptInput').oninput();
+  Object.assign(first.get('scrollArea'),{scrollTop:372,clientHeight:400,scrollHeight:2500});
+  first.context.savePosition();
+  first.context.fetch=async()=>({status:200,ok:true,headers:{get:()=>'W/"original"'},json:async()=>({id:'a',title:'recent',messages:[]})});
+  await first.context.api('/api/threads/a');
+  const cold=createRecovery({...storage,sessionStorage:browserStorage()});cold.use(scope);
+  assert.equal(cold.view().top,372);assert.equal(cold.view().id,'a');
+  assert.equal(cold.draft('a').text,'  第一条\n');assert.deepEqual(cold.draft('a').attachments,[first.plugin]);
+  assert.equal(cold.draft('b'),undefined);assert.equal(cold.detail('/api/threads/a'),undefined);
+  const reload=await writerPage(storage);reload.context.configureRecovery(scope);
+  const requests=[];
+  reload.context.fetch=async(path,opts)=>{
+    requests.push([path,opts.headers['If-None-Match']]);
+    return {status:304,ok:false};
+  };
+  assert.equal((await reload.context.api('/api/threads/a')).title,'recent');
+  assert.deepEqual(requests,[['/api/threads/a','W/"original"']]);
+  const changed=createRecovery(storage);changed.use('2'.repeat(32));
+  assert.equal(changed.draft('a'),undefined);assert.equal(changed.view(),undefined);
+  assert.equal(changed.detail('/api/threads/a'),undefined);
+  first.write('来自已失效的旧标签页');first.get('promptInput').oninput();
+  assert.equal(changed.draft('a'),undefined);
+});
+
+test('从点击发送到收到回执期间保留待核对草稿，明确成功后只清理本对话',async()=>{
+  const storage={localStorage:browserStorage()},p=await writerPage(storage);
+  p.context.configureRecovery(scope);
+  const cache=createRecovery(storage);cache.use(scope);
+  cache.saveDraft('b',{text:'保留另一条',attachments:[]});
+  p.write('不要发送两次',[p.plugin]);p.get('promptInput').oninput();
+  p.api.send=()=>{assert.equal(cache.draft('a').pending,true);throw Error('offline');};
+  await p.submit();
+  assert.equal(cache.draft('a').text,'不要发送两次');assert.equal(cache.draft('a').pending,true);
+  assert.equal(p.sends().length,1);
+  p.api.send=()=>({turnId:'new',status:'running'});await p.submit();
+  assert.equal(cache.draft('a'),undefined);assert.equal(cache.draft('b').text,'保留另一条');
+});
+
+test('偶发 401 只复核并重试读取，不重放写入，网络错误不等于撤销配对',async()=>{
+  const storage={localStorage:browserStorage()},p=await writerPage(storage);
+  p.context.configureRecovery(scope);p.write('原稿');p.get('promptInput').oninput();
+  const cache=createRecovery(storage);cache.use(scope);
+  let paired=true,reads=0,writes=0;
+  p.context.fetch=async(path,opts)=>{
+    if(path==='/pair/mode'){
+      if(paired===null)throw Error('offline');
+      return {ok:true,json:async()=>({paired})};
+    }
+    if(opts.method==='POST')writes++;
+    else if(++reads===2)return {status:200,ok:true,json:async()=>({id:'a'})};
+    return {status:401,ok:false};
+  };
+  assert.equal((await p.context.api('/api/threads/a')).id,'a');assert.equal(reads,2);
+  await assert.rejects(p.context.api('/api/threads/a/send',{text:'原稿'}),/避免重复提交/);
+  assert.equal(writes,1);
+  paired=null;
+  await assert.rejects(p.context.api('/api/threads/a'),/暂时无法连接/);
+  assert.equal(cache.draft('a').text,'原稿');
+  paired=false;
+  await assert.rejects(p.context.api('/api/threads/a'),err=>err.status===401);
+  assert.equal(cache.draft('a'),undefined);assert.equal(p.get('promptInput').value,'原稿');
+  assert.equal(p.get('sendBtn').disabled,true);
+});
+
+test('恢复记录受数量、保留时间和开关限制，禁用存储时退回页面内存',t=>{
+  const localStorage=browserStorage(),sessionStorage=browserStorage();
+  const cache=createRecovery({localStorage,sessionStorage});
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  cache.use(scope);
+  for(let i=0;i<14;i++){now++;cache.saveDraft(String(i),{text:'draft'+i,attachments:[]});}
+  assert.equal(cache.draft('1'),undefined);assert.equal(cache.draft('2').text,'draft2');
+  now+=7*86400000;assert.equal(cache.draft('13'),undefined);
+  cache.use(scope);cache.saveDraft('a',{text:'keep',attachments:[]});
+  localStorage.setItem('bedside.restore','no');cache.use(scope);
+  assert.equal(cache.draft('a'),undefined);assert.equal(localStorage.length,1);
+  let warnings=0;
+  const blocked=createRecovery({get localStorage(){throw Error('denied');}},()=>warnings++);
+  blocked.use(scope);blocked.saveDraft('a',{text:'in memory',attachments:[]});
+  assert.equal(blocked.draft('a'),undefined);assert.equal(warnings,1);
 });
